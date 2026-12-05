@@ -150,23 +150,28 @@ drone.takeoff(altitude=2.0, adjust_altitude=False)
 
 ```mermaid
 flowchart TD
-  T0{is_airborne?} -->|yes| TSkip[return success]
-  T0 -->|no| T1[arm]
-  T1 --> T2[spin-up delay]
-  T2 --> T3["_command_takeoff(alt)"]
-  T3 --> T4[wait_takeoff_settle]
-  T4 -->|settled| T5{adjust_altitude?}
+  T0{already airborne at call start?} -->|yes| TSkip[return success]
+  T0 -->|no| T1[arm, or keep the existing arm]
+  T1 --> T3["_command_takeoff, unless this retry is already in the air"]
+  T3 -->|ACK ok| T4[wait_takeoff_settle]
+  T3 -->|no ACK, altitude climb or FCU in air| T4
+  T3 -->|no ACK, still on ground| TLoop{attempts left?}
+  T4 -->|band, or airborne| T5{adjust_altitude?}
   T5 -->|yes| T6["move_to(z, TAKEOFF)"]
   T5 -->|no| TOk[return success]
   T6 --> TOk
-  T4 -->|timeout / disarm| TRetry[disarm and retry]
+  T4 -->|still on ground| TLoop
+  TLoop -->|yes| T1
+  TLoop -->|no| TFail[return failure]
 ```
 
-Per attempt: arm (firmware guided/offboard), `_SPIN_UP_DELAY`, capture takeoff pose on the first attempt only, `_command_takeoff` (FCU takeoff on ArduPilot; offboard climb setpoint on PX4), then `wait_takeoff_settle`. Optional post-settle `move_to(z=altitude, reference=TAKEOFF)` when `adjust_altitude=True`. Climb progress is logged ~1 Hz.
+A call that is already airborne returns success and sends no takeoff command. A later attempt that finds the vehicle in `TAKEOFF` or `IN_AIR` does not send another command; it settles. Otherwise: arm (firmware guided/offboard; skipped, with the spin-up delay, when a retry is still armed), capture takeoff pose on the first attempt only, `_command_takeoff` (FCU takeoff on ArduPilot; offboard climb setpoint on PX4), then `wait_takeoff_settle`. Optional post-settle `move_to(z=altitude, reference=TAKEOFF)` when `adjust_altitude=True`. Climb progress is logged ~1 Hz.
 
 **Settle** requires all of: altitude rose by `_LIFTOFF_DELTA`; altitude ≥ `target_alt - min(_SETTLE_ALT_TOLERANCE, _SETTLE_ALT_FRACTION × climb)`; mean `|vz|` over `_SETTLE_WINDOW` below `_SETTLE_VELOCITY`.
 
-**Retries**: liftoff never seen (or mid-climb disarm) → disarm and retry; last attempt fails. Settled with `height_gain < _LIFTOFF_DELTA` while `is_airborne` is true is accepted (sensor glitch).
+**Missing / rejected ACK**: the source `get_altitude(AUTO)` resolves to (lidar, then vision Z, then relative altitude) is read once and kept for the whole check. It is polled for `_NOACK_LIFTOFF_WINDOW`; a rise of `_NOACK_LIFTOFF_DELTA` over `_NOACK_LIFTOFF_SAMPLES` consecutive samples means the FCU executed the command anyway, so settle runs. Success then requires the settle band or `is_airborne`. One warning names that source and the climb, from the baseline to the altitude reached. Otherwise the command is retried **without disarming**; a retry that is still armed skips arm and the spin-up delay, and if the FCU auto-disarmed meanwhile it is re-armed with a warning.
+
+**Retries**: ACK received but liftoff never seen (or mid-climb disarm) → retry without disarming (re-arm only if the FCU disarmed). If a missing ACK leaves the FCU in `TAKEOFF` or `IN_AIR`, settle runs instead of sending another takeoff. The last attempt fails when the vehicle is still on the ground. Takeoff never disarms the vehicle itself. A low gain while `is_airborne` is true is accepted (sensor glitch). An altitude step that never reaches the band, with the FCU still on the ground, is not.
 
 ### Airborne check (`is_airborne`)
 
@@ -194,6 +199,9 @@ MAVROS / direct MAVLink request `EXTENDED_SYS_STATE` via `SET_MESSAGE_INTERVAL` 
 |---|---|---|
 | `_SPIN_UP_DELAY` | 2.7 s | Post-arm delay before the takeoff command |
 | `_LIFTOFF_DELTA` | 0.08 m | Rise above `start_alt` to count as lifted |
+| `_NOACK_LIFTOFF_DELTA` | 0.15 m | Rise above the pinned baseline that confirms a missing ACK |
+| `_NOACK_LIFTOFF_SAMPLES` | 3 | Consecutive polls required above `_NOACK_LIFTOFF_DELTA` |
+| `_NOACK_LIFTOFF_WINDOW` | 3.0 s | How long a missing ACK is given to show that climb |
 | `_SETTLE_WINDOW` | 0.8 s | Window for mean vertical velocity |
 | `_SETTLE_VELOCITY` | 0.25 m/s | Vertical speed magnitude below which climb is settled |
 | `_SETTLE_POLL` | 0.1 s | Poll interval for settle / landed loops |
