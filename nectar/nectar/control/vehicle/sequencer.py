@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from typing import TYPE_CHECKING, Optional, Tuple
+from typing import TYPE_CHECKING, Tuple
 
 from nectar.control.types import AltitudeSource
 from nectar.control.vehicle.types import LandedState
@@ -229,20 +229,15 @@ class FlightSequencer:
             last_alt = alt
         return lifted, last_alt
 
-    def confirm_liftoff(
-        self,
-        source: AltitudeSource,
-        start_alt: float,
-        window: Optional[float] = None,
-    ) -> bool:
+    def confirm_liftoff(self, source: AltitudeSource, start_alt: float) -> bool:
         """Check for a climb after an unacknowledged takeoff command.
 
-        Polls ``get_altitude(source)`` for up to ``window`` seconds (default
-        ``_NOACK_LIFTOFF_WINDOW``) and reports liftoff once the reading exceeds
-        ``start_alt`` by ``_NOACK_LIFTOFF_DELTA`` for ``_NOACK_LIFTOFF_SAMPLES``
-        consecutive samples (rejects single-sample noise). ``source`` must be a
-        concrete sensor (not AUTO) so every sample comes from the same sensor
-        as ``start_alt``. Aborts early if the vehicle disarms.
+        Polls ``get_altitude(source)`` for ``_NOACK_LIFTOFF_WINDOW`` seconds and
+        reports liftoff once the reading exceeds ``start_alt`` by
+        ``_NOACK_LIFTOFF_DELTA`` for ``_NOACK_LIFTOFF_SAMPLES`` consecutive
+        samples. ``source`` must be a concrete sensor (not AUTO) so every sample
+        comes from the same sensor as ``start_alt``. Aborts early if the vehicle
+        disarms.
 
         Returns
         -------
@@ -250,7 +245,7 @@ class FlightSequencer:
             True if a sustained climb was observed, False otherwise.
         """
         drone = self._drone
-        deadline = time.time() + (self._NOACK_LIFTOFF_WINDOW if window is None else window)
+        deadline = time.time() + self._NOACK_LIFTOFF_WINDOW
         hits = 0
         while time.time() < deadline:
             alt = drone.get_altitude(source)

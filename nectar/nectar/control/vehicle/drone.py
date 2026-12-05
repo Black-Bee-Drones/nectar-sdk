@@ -544,13 +544,15 @@ class VehicleDrone(BaseDrone):
         timeout: float = 25.0,
     ) -> bool:
         """
-        Execute takeoff with event-driven completion detection.
+        Execute takeoff and wait until the climb settles.
 
-        Per attempt: arm (state-polled) -> spin-up delay -> set takeoff position
-        (first attempt) -> takeoff command -> wait for liftoff and altitude
-        settling -> optional altitude adjustment. Skips entirely if already
-        airborne. Retries on rejected takeoff ACK and on failed liftoff
-        without ever disarming (re-arms only if the FCU disarmed).
+        Skips when already airborne. Each attempt: arm (skipped, with the
+        spin-up, when a retry is still armed) -> takeoff position on the first
+        attempt -> takeoff command -> settle -> optional altitude adjustment.
+
+        A missing ACK is accepted when the altitude source shows the climb.
+        If the FCU is already in ``TAKEOFF`` or ``IN_AIR``, this attempt
+        settles instead of sending another takeoff. Retries never disarm.
 
         Parameters
         ----------
@@ -570,19 +572,19 @@ class VehicleDrone(BaseDrone):
         bool
             True if takeoff successful, False if all retries exhausted.
         """
-        if self._sequencer.is_airborne():
-            alt = self.get_altitude() or 0.0
-            state = self._transport.state
-            self._node.get_logger().warn(
-                f"{WARN} Already airborne at {alt:.2f}m "
-                f"(landed_state={state.landed_state}, status={state.system_status}, "
-                f"armed={self.is_armed}), skipping takeoff"
-            )
-            if self._takeoff_position is None:
-                self._set_takeoff_position()
-            return True
-
         for attempt in range(max_retries):
+            if attempt == 0 and self._sequencer.is_airborne():
+                alt = self.get_altitude() or 0.0
+                state = self._transport.state
+                self._node.get_logger().warn(
+                    f"{WARN} Already airborne at {alt:.2f}m "
+                    f"(landed_state={state.landed_state}, status={state.system_status}, "
+                    f"armed={self.is_armed}), skipping takeoff"
+                )
+                if self._takeoff_position is None:
+                    self._set_takeoff_position()
+                return True
+
             self._node.get_logger().info(
                 f"{ARROW} Takeoff attempt {attempt + 1}/{max_retries} to {altitude:.2f}m"
             )
@@ -603,36 +605,37 @@ class VehicleDrone(BaseDrone):
                 self._node.get_logger().error(f"{ERR} Failed to set takeoff position")
                 return False
 
-            start_alt = self.get_altitude() or 0.0
+            # One reading from the source AUTO resolves to now. Settle and the
+            # no-ACK check share it, so a later sample is not compared with a
+            # different sensor.
             alt_source = self._resolve_altitude_source_name()
+            check_source = AltitudeSource[alt_source]
+            check_start = self.get_altitude(check_source)
+            start_alt = 0.0 if check_start is None else check_start
             self._node.get_logger().info(
                 f"{ARROW} Takeoff start_alt={start_alt:.2f}m (source={alt_source})"
             )
 
-            # Pin the source AUTO picks now so the no-ACK check compares
-            # readings from one sensor (AUTO may switch source mid-check).
-            check_source = AltitudeSource[alt_source]
-            check_start = self.get_altitude(check_source)
-
             cmd_ok = False
             acked = False
-            try:
-                cmd_ok = acked = bool(self._command_takeoff(float(altitude)))
-            except TimeoutError as e:
-                self._node.get_logger().error(f"{ERR} Takeoff service timeout: {e}")
+            # A retry that is already in the air must not send NAV_TAKEOFF again.
+            if not (attempt > 0 and self._sequencer.is_airborne()):
+                try:
+                    cmd_ok = acked = bool(self._command_takeoff(float(altitude)))
+                except TimeoutError as e:
+                    self._node.get_logger().error(f"{ERR} Takeoff service timeout: {e}")
 
-            if not cmd_ok:
-                self._node.get_logger().error(f"{ERR} Takeoff command rejected or ACK failed")
-                if check_source == AltitudeSource.AUTO or check_start is None:
-                    self._node.get_logger().warn(
-                        f"{WARN} No altitude source, cannot confirm liftoff without ACK"
-                    )
-                elif self._sequencer.confirm_liftoff(check_source, check_start):
-                    self._node.get_logger().warn(
-                        f"{WARN} Takeoff not acknowledged but {alt_source} shows climb "
-                        f"from {check_start:.2f}m, continuing takeoff"
-                    )
-                    cmd_ok = True
+                if not cmd_ok:
+                    self._node.get_logger().error(f"{ERR} Takeoff command rejected or ACK failed")
+                    if check_source != AltitudeSource.AUTO and check_start is not None:
+                        cmd_ok = self._sequencer.confirm_liftoff(check_source, check_start)
+                    else:
+                        self._node.get_logger().warn(
+                            f"{WARN} No altitude source, cannot confirm liftoff without ACK"
+                        )
+
+            if not cmd_ok and self._sequencer.is_airborne():
+                cmd_ok = True
 
             if not cmd_ok:
                 if attempt < max_retries - 1:
@@ -642,15 +645,25 @@ class VehicleDrone(BaseDrone):
                     )
                     self.delay(1.5)
                     continue
-                return False
+                else:
+                    self._node.get_logger().error(
+                        f"{ERR} Takeoff failed after {max_retries} attempts (no liftoff)"
+                    )
+                    return False
 
+            target_alt = start_alt + float(altitude)
             lifted, current_alt = self._sequencer.wait_takeoff_settle(
-                start_alt, start_alt + float(altitude), timeout
+                start_alt, target_alt, timeout
             )
             height_gain = current_alt - start_alt
             armed = self.is_armed
-
-            if lifted and armed:
+            at_target = current_alt >= target_alt - self._sequencer._settle_band(
+                target_alt - start_alt
+            )
+            # An ACK is enough. Without one, the settle band or the FCU
+            # airborne state has to agree. A small altitude step does not.
+            settled = lifted and armed and (acked or self._sequencer.is_airborne() or at_target)
+            if settled:
                 self._node.get_logger().info(
                     f"{OK} Settled at {current_alt:.2f}m (gain {height_gain:.2f}m)"
                 )
@@ -668,15 +681,19 @@ class VehicleDrone(BaseDrone):
                         precision=precision,
                         timeout=timeout,
                     )
-                self._warn_unacked_takeoff(acked)
-                return True
-
-            if self._sequencer.is_airborne():
+            elif self._sequencer.is_airborne():
                 self._node.get_logger().warn(
                     f"{WARN} Low gain ({height_gain:.2f}m) but airborne at "
                     f"{current_alt:.2f}m, accepting"
                 )
-                self._warn_unacked_takeoff(acked)
+                settled = True
+
+            if settled:
+                if not acked:
+                    self._node.get_logger().warn(
+                        f"{WARN} Takeoff succeeded without FCU ACK "
+                        f"({alt_source} from {start_alt:.2f}m to {current_alt:.2f}m)"
+                    )
                 return True
 
             abort = "disarmed" if not armed else "timeout"
@@ -693,12 +710,6 @@ class VehicleDrone(BaseDrone):
                 )
 
         return False
-
-    def _warn_unacked_takeoff(self, acked: bool) -> None:
-        if not acked:
-            self._node.get_logger().warn(
-                f"{WARN} Takeoff succeeded without FCU ACK (confirmed by altitude)"
-            )
 
     def land(self, timeout: float = 60.0) -> bool:
         """
