@@ -185,12 +185,25 @@ alone ([ardupilot#23485](https://github.com/ArduPilot/ardupilot/issues/23485)).
 | `dds` | `velocity` + `velocity_frame = VELOCITY_FRAME_NED` on the `VehicleOdometry` already published for the pose |
 
 The direct `mavlink` backend uses each input message's `header.stamp` for the
-MAVLink `time_usec` field on both pose and speed messages. A zero stamp falls
-back to the current monotonic time. It also sends `SYSTEM_TIME` at 1 Hz and
-exchanges `TIMESYNC` messages at 10 Hz, matching the indoor MAVROS profile.
-Override or disable these rates with `system_time_rate` and `timesync_rate`
-(set either to `0` to disable it). `SYSTEM_TIME` is sourced from the node's ROS
-clock, so ensure that clock is the desired time source.
+MAVLink `usec` field on both pose and speed messages, the same value MAVROS
+sends. A zero stamp falls back to the node's ROS clock. `VISO_DELAY_MS`
+(default 10) is subtracted again by the EKF, so it covers only delay that is
+not already in the stamp. A value tuned when the stamp was the send time
+should be reduced, not increased.
+
+The standalone node also sends `SYSTEM_TIME` at 1 Hz and `TIMESYNC` at 10 Hz,
+matching the indoor MAVROS profile. Override or disable these rates with
+`system_time_rate` and `timesync_rate` (set either to `0` to stop sending it).
+Replies to an incoming `TIMESYNC` are always sent, fast enough for PX4, which
+ignores a reply slower than 10 ms. `SYSTEM_TIME` is the node's ROS clock and
+sets the autopilot UTC clock only when `BRD_RTC_TYPES` includes MAVLink. The
+mission link answers incoming `TIMESYNC` requests on its own receive loop. PX4
+uses that reply to place `usec`. ArduPilot records the round trip and places
+the sample from `usec`.
+
+The DDS backend publishes `timestamp` as ROS now, which uXRCE-DDS keeps aligned
+with the FMU, and `timestamp_sample` from `header.stamp`. `EKF2_EV_DELAY` is
+the extra delay on top of `timestamp_sample`, the same role as `VISO_DELAY_MS`.
 
 ```bash
 ros2 launch nectar vision_pose.launch.py backend:=mavros send_speed:=true
@@ -267,7 +280,9 @@ different minimum rate**. Both MAVLink backends send
 | `VISO_POS_X/Y/Z` | camera offset (m) | Camera position in the body frame |
 | `GPS1_TYPE` | `0` | Disable GPS indoors (renamed from `GPS_TYPE` in 4.5+) |
 
-Rate ≥ 4 Hz. Tuning: `VISO_POS_M_NSE`, `VISO_YAW_M_NSE`, `VISO_DELAY_MS`,
+Rate ≥ 4 Hz. Tuning: `VISO_POS_M_NSE`, `VISO_YAW_M_NSE`, `VISO_DELAY_MS`
+(extra delay after `header.stamp`; reduce a value that covered the whole
+camera pipeline),
 `VISO_QUAL_MIN`. Refs:
 [EKF source selection](https://ardupilot.org/copter/docs/common-ekf-sources.html),
 [Non-GPS position estimation](https://ardupilot.org/dev/docs/mavlink-nongps-position-estimation.html),
@@ -280,7 +295,7 @@ Rate ≥ 4 Hz. Tuning: `VISO_POS_M_NSE`, `VISO_YAW_M_NSE`, `VISO_DELAY_MS`,
 |-----------|-------|---------|
 | `EKF2_EV_CTRL` | bitmask — bit0 h-pos, bit1 v-pos, bit2 3D vel, bit3 yaw (`15` = all) | Enable external-vision fusion. Released PX4 (≥1.14) has shipped this at `15`, so fusion auto-starts when data arrives — **verify on your firmware** |
 | `EKF2_HGT_REF` | `3` (Vision) | Height reference — see [Height source](#height-source) |
-| `EKF2_EV_DELAY` | ~`50` ms | EV delay relative to IMU; tune from logs |
+| `EKF2_EV_DELAY` | `0` | Extra delay on top of `timestamp_sample`. Raise it only for delay the stamp does not already include |
 | `EKF2_EV_POS_X/Y/Z` | camera offset (m) | Camera position in the body frame |
 | `EKF2_GPS_CTRL` | `0` | Disable GNSS indoors |
 | `EKF2_MAG_TYPE` | `None` | Only if using vision yaw |

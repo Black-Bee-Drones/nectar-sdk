@@ -2,13 +2,31 @@
 
 import math
 import time
-from collections import deque
 from typing import Optional
 
 from rclpy.clock import Clock, ClockType
 from rclpy.node import Node
 
 from nectar.control.mavlink.connection import MavlinkConnection
+
+_REPLY_PERIOD_S = 0.005  # PX4 ignores a TIMESYNC reply slower than 10 ms.
+
+
+def reply_timesync_request(connection: MavlinkConnection, node: Node, msg) -> bool:
+    """Answer a TIMESYNC request (``tc1 == 0``) with the node's ROS clock.
+
+    PX4 computes the vision-timestamp offset from this reply. ArduPilot uses
+    the same reply only for a round-trip log. Returns True when a reply is sent.
+    """
+    if int(msg.tc1) != 0 or connection.master is None:
+        return False
+    tc1 = node.get_clock().now().nanoseconds
+    if tc1 < 0:
+        node.get_logger().error("Cannot reply to TIMESYNC with a negative ROS time")
+        return False
+    with connection.send_lock:
+        connection.master.mav.timesync_send(tc1, int(msg.ts1))
+    return True
 
 
 class MavlinkTimeSync:
@@ -29,7 +47,6 @@ class MavlinkTimeSync:
         self._connection = connection
         self._system_time_period = self._rate_period("system_time_rate", system_time_rate_hz)
         self._timesync_period = self._rate_period("timesync_rate", timesync_rate_hz)
-        self._pending_requests: deque[int] = deque(maxlen=64)
         self._last_system_time = 0.0
         self._last_timesync = 0.0
         self._timer = None
@@ -47,17 +64,9 @@ class MavlinkTimeSync:
         if self._connection.master is None:
             raise RuntimeError("MAVLink time sync requires a connected FCU")
 
-        periods = [
-            period
-            for period in (self._system_time_period, self._timesync_period)
-            if period is not None
-        ]
-        if not periods:
-            self._node.get_logger().info("MAVLink time sync disabled")
-            return
-
+        # Send rates stay at their own periods. The timer is only the reply loop.
         self._timer = self._node.create_timer(
-            min(periods),
+            _REPLY_PERIOD_S,
             self._tick,
             clock=Clock(clock_type=ClockType.STEADY_TIME),
         )
@@ -101,7 +110,6 @@ class MavlinkTimeSync:
 
     def _send_timesync_request(self) -> None:
         ts1 = self._node.get_clock().now().nanoseconds
-        self._pending_requests.append(ts1)
         with self._connection.send_lock:
             self._connection.master.mav.timesync_send(0, ts1)
 
@@ -117,17 +125,8 @@ class MavlinkTimeSync:
                     return
                 self._rx_error_reported = False
                 if msg.get_type() == "TIMESYNC":
-                    self._handle_timesync(msg)
+                    reply_timesync_request(self._connection, self._node, msg)
         except OSError as exc:
             if not self._rx_error_reported:
                 self._node.get_logger().error(f"MAVLink time-sync RX failed: {exc}")
                 self._rx_error_reported = True
-
-    def _handle_timesync(self, msg) -> None:
-        if msg.tc1 == 0:
-            ts1 = int(msg.ts1)
-            tc1 = self._node.get_clock().now().nanoseconds
-            with self._connection.send_lock:
-                self._connection.master.mav.timesync_send(tc1, ts1)
-        elif msg.ts1 in self._pending_requests:
-            self._pending_requests.remove(msg.ts1)
