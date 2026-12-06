@@ -25,6 +25,7 @@ from pymavlink import mavutil
 from nectar.control.mavlink.connection import MavlinkConnection
 from nectar.control.mavlink.modes import ArduPilotModeCodec, MavlinkModeCodec
 from nectar.control.mavlink.streams import request_message_intervals
+from nectar.control.mavlink.time_sync import reply_timesync_request
 from nectar.control.types import PoseSource
 from nectar.control.vehicle.transport import VehicleTransport
 from nectar.control.vehicle.types import (
@@ -369,6 +370,10 @@ class PymavlinkTransport(VehicleTransport):
         else:
             logger.info(f"FCU: {text}")
 
+    def _on_timesync(self, msg) -> None:
+        """Reply so PX4 can convert vision usec. ArduPilot only logs the round trip."""
+        reply_timesync_request(self._connection, self._node, msg)
+
     _HANDLERS = {
         "HEARTBEAT": _on_heartbeat,
         "EXTENDED_SYS_STATE": _on_extended_sys_state,
@@ -380,6 +385,7 @@ class PymavlinkTransport(VehicleTransport):
         "PARAM_VALUE": _on_param_value,
         "COMMAND_ACK": _on_command_ack,
         "STATUSTEXT": _on_statustext,
+        "TIMESYNC": _on_timesync,
     }
 
     # TX helpers

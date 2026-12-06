@@ -114,7 +114,9 @@ wants ≥ 4 Hz) is controlled by `auto_vision_feed`:
 | `False` (default) | Separate `vision_pose_node backend:=mavlink` on **another** MAVLink endpoint | `VisionPoseSubscriber` |
 | `True` | Mission-owned `VisionPoseBridge` (optional `vision_send_speed` → `VisionSpeedBridge`) | same bridge `on_pose` |
 
-Never run both senders on the same endpoint. End-to-end pipeline (producer,
+Never run both senders on the same endpoint. The transport's receive loop
+answers `TIMESYNC` requests, which is what PX4 needs to convert `usec` when
+`auto_vision_feed` is the only sender. End-to-end pipeline (producer,
 backends, FCU setup): [Localization](../localization/README.md).
 
 **Which topic to point at** (`vision_pose_topic`):

@@ -81,6 +81,20 @@ def pose_variance_diagonal_enu_to_ned(cov: Sequence[float]) -> Tuple[Vec3, Vec3]
     return position_var, orientation_var
 
 
+def stamp_usec(header, fallback_usec: int) -> int:
+    """Sample time in microseconds from a ROS header, or ``fallback_usec``.
+
+    A zero stamp means the producer did not set one. ``fallback_usec`` must be
+    the same clock as a real stamp (the node's ROS time).
+    """
+    stamp = header.stamp
+    if stamp.sec != 0 or stamp.nanosec != 0:
+        usec = stamp.sec * 1_000_000 + stamp.nanosec // 1_000
+        if usec > 0:
+            return usec
+    return int(fallback_usec)
+
+
 def covariance_urt_to_mavlink(cov: Sequence[float]) -> List[float]:
     """Pack a row-major 6x6 into MAVLink's 21-float upper triangle (diagonal at 0,6,11,15,18,20)."""
     return [float(cov[y * 6 + x]) for x in range(6) for y in range(x, 6)]

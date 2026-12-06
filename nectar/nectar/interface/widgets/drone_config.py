@@ -1014,14 +1014,17 @@ class DroneConfigPanel(QWidget):
                 apply_setpoint_params=config_dict["apply_setpoint_params"],
             )
         elif self._drone_type == "px4_mavlink":
-            from nectar.control import Px4MavlinkConfig
+            from nectar.control import PoseSource, Px4MavlinkConfig
 
             # PX4 setpoint params are MPC_* (applied over the direct link when enabled).
+            # Indoor PX4 has one offboard UDP, and the bridge does not start
+            # vision_pose_node, so Vision pose must be sent by this app.
             return Px4MavlinkConfig(
                 start_driver=False,
                 pose_source=config_dict["pose_source"],
                 expect_lidar=config_dict["use_lidar"],
                 vision_pose_topic=config_dict["vision_pose_topic"],
+                auto_vision_feed=config_dict["pose_source"] == PoseSource.VISION,
                 connection_string=config_dict["connection_string"],
                 baud=config_dict["baud"],
                 pid_config_file=config_dict["pid_config_file"],

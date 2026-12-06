@@ -8,7 +8,6 @@ https://ardupilot.org/dev/docs/mavlink-nongps-position-estimation.html.
 """
 
 import math
-import time
 from typing import Callable, List, Optional, Sequence
 
 from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped
@@ -23,6 +22,7 @@ from nectar.control.localization.frames import (
     enu_to_ned,
     euler_enu_to_ned,
     pose_covariance_enu_to_ned,
+    stamp_usec,
 )
 from nectar.control.mavlink.connection import MavlinkConnection
 from nectar.control.vehicle.types import LocalPose, Vec3
@@ -159,12 +159,12 @@ class VisionPoseBridge:
             )
 
     def _on_cov(self, msg: PoseWithCovarianceStamped) -> None:
-        self._send(msg.pose.pose, msg.pose.covariance)
+        self._send(msg.pose.pose, msg.pose.covariance, msg.header)
 
     def _on_pose_stamped(self, msg: PoseStamped) -> None:
-        self._send(msg.pose, None)
+        self._send(msg.pose, None, msg.header)
 
-    def _send(self, pose, covariance) -> None:
+    def _send(self, pose, covariance, header) -> None:
         # Never repeat a previous pose here: a stale sample with a fresh timestamp
         # would hide the outage from the EKF and its vision-loss failsafe.
         if not _pose_is_valid(pose):
@@ -198,7 +198,7 @@ class VisionPoseBridge:
                 )
             self._check_covariance_transmittable()
 
-        usec = int(time.monotonic() * 1e6) & 0xFFFFFFFFFFFFFFFF
+        usec = stamp_usec(header, self._node.get_clock().now().nanoseconds // 1000)
         with self._connection.send_lock:
             self._connection.master.mav.vision_position_estimate_send(
                 usec, x_ned, y_ned, z_ned, roll_ned, pitch_ned, yaw_ned, cov_urt
@@ -237,7 +237,7 @@ class VisionSpeedBridge:
         q = msg.pose.pose.orientation
         vx, vy, vz = body_velocity_to_ned((lin.x, lin.y, lin.z), (q.x, q.y, q.z, q.w))
 
-        usec = int(time.monotonic() * 1e6) & 0xFFFFFFFFFFFFFFFF
+        usec = stamp_usec(msg.header, self._node.get_clock().now().nanoseconds // 1000)
         with self._connection.send_lock:
             self._connection.master.mav.vision_speed_estimate_send(
                 usec, vx, vy, vz, _COVARIANCE_UNKNOWN

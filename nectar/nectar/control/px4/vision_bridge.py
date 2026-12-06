@@ -14,6 +14,7 @@ from nectar.control.localization.frames import (
     enu_to_ned,
     euler_enu_to_ned,
     pose_variance_diagonal_enu_to_ned,
+    stamp_usec,
 )
 
 try:
@@ -110,12 +111,17 @@ class Px4VisionOdometryBridge:
 
     def _on_cov(self, msg: PoseWithCovarianceStamped) -> None:
         position_var, orientation_var = pose_variance_diagonal_enu_to_ned(msg.pose.covariance)
-        self._publish(msg.pose.pose, position_var=position_var, orientation_var=orientation_var)
+        self._publish(
+            msg.pose.pose,
+            msg.header,
+            position_var=position_var,
+            orientation_var=orientation_var,
+        )
 
     def _on_pose(self, msg: PoseStamped) -> None:
-        self._publish(msg.pose, position_var=None, orientation_var=None)
+        self._publish(msg.pose, msg.header, position_var=None, orientation_var=None)
 
-    def _publish(self, pose, position_var, orientation_var) -> None:
+    def _publish(self, pose, header, position_var, orientation_var) -> None:
         p = pose.position
         q = pose.orientation
         roll, pitch, yaw = euler_from_quaternion([q.x, q.y, q.z, q.w])
@@ -123,9 +129,11 @@ class Px4VisionOdometryBridge:
         x_ned, y_ned, z_ned = enu_to_ned((p.x, p.y, p.z))
 
         odom = VehicleOdometry()
-        usec = self._node.get_clock().now().nanoseconds // 1000  # XRCE-DDS syncs the offset
-        odom.timestamp = usec
-        odom.timestamp_sample = usec
+        # uXRCE-DDS aligns ROS time with the FMU. timestamp is publication time;
+        # timestamp_sample is when the frame was captured. EKF2_EV_DELAY is extra.
+        now_usec = max(self._node.get_clock().now().nanoseconds // 1000, 0)
+        odom.timestamp = now_usec
+        odom.timestamp_sample = stamp_usec(header, now_usec)
         odom.pose_frame = VehicleOdometry.POSE_FRAME_NED
         odom.position = [float(x_ned), float(y_ned), float(z_ned)]
         odom.q = [float(qw), float(qx), float(qy), float(qz)]
