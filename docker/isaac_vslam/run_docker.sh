@@ -1,53 +1,85 @@
 #!/bin/bash
 # RealSense + Isaac ROS Visual SLAM.
-#
-# Usage:
-#   ./run_docker.sh            set up + build (if needed) + enter the container
-#   ./run_docker.sh -- <cmd>   run <cmd> inside an already-running container
-#
-# Inside the container, start the producer with the baked helper:
-#   nectar-vslam
-#   nectar-vslam params_file:=/path/to/other.yaml
-#
-# Params: nectar/.../localization/config/vslam_realsense.yaml (workspace is mounted).
-#
-# Requirements: docker (non-root), git-lfs, NVIDIA Container Toolkit (Jetson).
-set -e
+#   ISAAC=3.2 (default)  Humble / JetPack 6, isaac_ros_common/run_dev.sh
+#   ISAAC=4.6            Jazzy / JetPack 7.2, isaac-ros CLI
+#   BUILD=1              with 4.6, build the image if it is not local
+# Inside the container: nectar-vslam
+set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SDK_DIR="$(dirname "$(dirname "$SCRIPT_DIR")")"     # .../src/nectar-sdk
-WORKSPACE_DIR="$(dirname "$(dirname "$SDK_DIR")")"  # .../ros2_ws (Isaac ROS workspace)
-
-# shellcheck disable=SC1091
-source "$SDK_DIR/scripts/lib/config.sh" >/dev/null 2>&1 || true
-ISAAC_ROS_VERSION="${ISAAC_ROS_VERSION:-release-3.2}"
+SDK_DIR="$(dirname "$(dirname "$SCRIPT_DIR")")"
+ISAAC="${ISAAC:-3.2}"
 export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-14}"
 
-COMMON_DIR="$WORKSPACE_DIR/src/isaac_ros_common"
-RUN_DEV="$COMMON_DIR/scripts/run_dev.sh"
+run_humble() {
+    # shellcheck disable=SC1091
+    source "$SDK_DIR/scripts/lib/config.sh" >/dev/null 2>&1 || true
+    local version="${ISAAC_ROS_VERSION:-release-3.2}"
+    local workspace common run_dev
+    workspace="$(dirname "$(dirname "$SDK_DIR")")"
+    common="$workspace/src/isaac_ros_common"
+    run_dev="$common/scripts/run_dev.sh"
 
-# 1. Clone isaac_ros_common (provides run_dev.sh + prebuilt-base resolution).
-if [[ ! -d "$COMMON_DIR" ]]; then
-    echo "Cloning isaac_ros_common ($ISAAC_ROS_VERSION) into $COMMON_DIR ..."
-    git clone -b "$ISAAC_ROS_VERSION" \
-        https://github.com/NVIDIA-ISAAC-ROS/isaac_ros_common.git "$COMMON_DIR"
-fi
+    if [[ ! -d "$common" ]]; then
+        echo "Cloning isaac_ros_common ($version) into $common"
+        git clone -b "$version" \
+            https://github.com/NVIDIA-ISAAC-ROS/isaac_ros_common.git "$common"
+    fi
 
-# 2. Register the image layers with run_dev.sh.
-#    Image key tokens build bottom-up: prebuilt aarch64.ros2_humble NVCR base
-#    -> realsense (isaac_ros_common/docker/Dockerfile.realsense: librealsense
-#    v2.55.1 built from source with the RSUSB/libuvc backend + realsense-ros
-#    4.51.1-isaac) -> nectar (Dockerfile.nectar: Visual SLAM + helper).
-#    The RSUSB backend is required for the D435i IMU on JetPack 6, which removed
-#    the hiddraw kernel support the apt realsense2-camera build relies on.
-#    build_image_layers.sh finds Dockerfile.realsense in the default
-#    isaac_ros_common/docker search dir and Dockerfile.nectar in $SCRIPT_DIR.
-cat > "$COMMON_DIR/scripts/.isaac_ros_common-config" <<EOF
+    # Dockerfile.nectar is found via CONFIG_DOCKER_SEARCH_DIRS.
+    # /dev/bus/usb stays visible across USB re-enumeration. Do not mount all of /dev.
+    cat >"$common/scripts/.isaac_ros_common-config" <<EOF
 CONFIG_IMAGE_KEY=ros2_humble.realsense.nectar
 CONFIG_DOCKER_SEARCH_DIRS=($SCRIPT_DIR)
 CONFIG_CONTAINER_NAME_SUFFIX=nectar
 EOF
 
-# 3. Launch the dev container (builds/pulls on first run, attaches afterwards).
-echo "Starting Isaac ROS dev container (ROS_DOMAIN_ID=$ROS_DOMAIN_ID) ..."
-exec "$RUN_DEV" -d "$WORKSPACE_DIR" -a "-v /dev/bus/usb:/dev/bus/usb" "$@"
+    echo "Isaac ROS $version (ROS_DOMAIN_ID=$ROS_DOMAIN_ID)"
+    exec "$run_dev" -d "$workspace" -a "-v /dev/bus/usb:/dev/bus/usb" "$@"
+}
+
+run_jazzy() {
+    if ! command -v isaac-ros >/dev/null 2>&1; then
+        echo "isaac-ros is not installed." >&2
+        echo "sudo apt-get install isaac-ros-cli && sudo isaac-ros init docker" >&2
+        exit 1
+    fi
+
+    export ISAAC_ROS_WS="${ISAAC_ROS_WS:-$HOME/workspaces/isaac_ros-dev}"
+    if [[ ! -d "$ISAAC_ROS_WS" ]]; then
+        echo "ISAAC_ROS_WS does not exist: $ISAAC_ROS_WS" >&2
+        echo "Run isaac-ros activate once, or set ISAAC_ROS_WS." >&2
+        exit 1
+    fi
+
+    local args_file start_args
+    args_file="$(mktemp)"
+    trap 'rm -f "$args_file"' RETURN
+    # The workspace bind is applied after DOCKER_ARGS_FILE, so a mount under
+    # /workspaces/isaac_ros-dev would be hidden. /opt/nectar-sdk is outside it.
+    cat >"$args_file" <<EOF
+-v ${SDK_DIR}:/opt/nectar-sdk
+-v ${SCRIPT_DIR}/nectar-vslam:/usr/local/bin/nectar-vslam:ro
+-e NECTAR_SDK_DIR=/opt/nectar-sdk
+EOF
+    export DOCKER_ARGS_FILE="$args_file"
+
+    echo "Isaac ROS 4.6 (ROS_DOMAIN_ID=$ROS_DOMAIN_ID)"
+    echo "Inside the container: nectar-vslam"
+    start_args=(--start-only)
+    if [[ "${BUILD:-}" == "1" ]]; then
+        start_args=()
+    fi
+    exec isaac-ros activate \
+        -c "docker.image.additional_image_keys=[realsense, vslam]" \
+        "${start_args[@]}"
+}
+
+case "$ISAAC" in
+    3.2 | release-3.2) run_humble "$@" ;;
+    4.6 | release-4.6) run_jazzy "$@" ;;
+    *)
+        echo "ISAAC must be 3.2 or 4.6 (got: $ISAAC)" >&2
+        exit 1
+        ;;
+esac

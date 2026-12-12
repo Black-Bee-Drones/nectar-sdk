@@ -1,0 +1,32 @@
+#!/bin/bash
+# Start the Nectar RealSense + Visual SLAM launch inside the Isaac container.
+set -euo pipefail
+
+set +u
+if [[ -f /opt/ros/jazzy/setup.bash ]]; then
+    # shellcheck disable=SC1091
+    source /opt/ros/jazzy/setup.bash
+    distro=jazzy
+elif [[ -f /opt/ros/humble/setup.bash ]]; then
+    # shellcheck disable=SC1091
+    source /opt/ros/humble/setup.bash
+    distro=humble
+else
+    echo "No ROS setup.bash found under /opt/ros." >&2
+    exit 1
+fi
+set -u
+
+root="${NECTAR_SDK_DIR:-/workspaces/isaac_ros-dev/src/nectar-sdk}"
+launch_file="${root}/nectar/launch/isaac_vslam_realsense.launch.py"
+if [[ ! -f "$launch_file" ]]; then
+    echo "Nectar launch is not mounted at $launch_file" >&2
+    exit 1
+fi
+
+args=()
+if [[ "$*" != *"distro:="* ]]; then
+    args+=("distro:=${distro}")
+fi
+
+exec ros2 launch "$launch_file" "${args[@]}" "$@"

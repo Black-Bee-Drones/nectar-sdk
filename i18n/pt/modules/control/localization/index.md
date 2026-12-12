@@ -64,34 +64,16 @@ flowchart LR
 ### 1. Produtor (container Isaac)
 
 ```bash
-make isaac-run          # or: ./docker/isaac_vslam/run_docker.sh
+make isaac-run                 # Humble / JetPack 6
+make isaac-run ISAAC=4.6       # Jazzy / JetPack 7.2
 
 # inside:
 
-nectar-vslam            # alias → launch no source tree montado do workspace
+nectar-vslam
+nectar-vslam color:=true
 ```
 
-O `nectar-vslam` encaminha argumentos extras (`"$@"`). Todo o ajuste de RealSense +
-Visual SLAM fica em um único YAML (não em `/opt/ros/.../isaac_ros_visual_slam/`):
-
-| Onde | Caminho |
-|------|---------|
-| Host | `nectar/nectar/control/localization/config/vslam_realsense.yaml` |
-| Container Isaac | `/workspaces/isaac_ros-dev/src/nectar-sdk/nectar/nectar/control/localization/config/vslam_realsense.yaml` |
-
-O container Isaac monta o `ros2_ws` inteiro, então edições no host aparecem ao vivo —
-reinicie o `nectar-vslam` depois de mudar. Arquivo alternativo opcional:
-
-```bash
-nectar-vslam params_file:=/path/to/other.yaml
-```
-
-Padrões: infra @ `640x360x90` + IMU para o cuVSLAM (emitter desligado), RGB ligado
-com o profile padrão do realsense (`0,0,0` → escolha do device, frequentemente
-`1280x720x30` no D435i) para detecção (`/camera/color/...`), depth desligado. O SLAM remapeia
-**apenas infra**; assine a color para modelos de IA. Confirme que a RealSense é
-enumerada e que os tópicos do VSLAM publicam. Notas do Docker:
-[Isaac ROS Visual SLAM (Jetson)](../../../setup/docker/#isaac-ros-visual-slam-jetson).
+Os parâmetros ficam em `vslam_realsense.yaml` (Humble) e `vslam_realsense_jazzy.yaml` (Jazzy). Uma edição vale na próxima execução de `nectar-vslam`. Docker: [Isaac ROS Visual SLAM (Jetson)](../../../setup/docker/#isaac-ros-visual-slam-jetson).
 
 ### 2. Consumidor — feeder de vision (manter em execução) {#2-consumidor-feeder-de-vision-manter-em-execucao}
 

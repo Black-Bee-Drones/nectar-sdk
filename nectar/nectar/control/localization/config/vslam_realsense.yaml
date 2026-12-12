@@ -1,4 +1,4 @@
-# RealSense + Isaac ROS Visual SLAM (release-3.2) — single source of truth.
+# RealSense + Isaac ROS Visual SLAM (release-3.2, Humble)
 #
 # Edit this file on the host (ros2_ws/src/nectar-sdk/...) or inside the Isaac
 # container at:
