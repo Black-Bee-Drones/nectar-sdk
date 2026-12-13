@@ -140,6 +140,7 @@ sim-stop:    ; @$(SETUP) sim-stop
 # Starts the driver/bridge your mission script connects to (examples run with
 # start_driver=False). Connection overrides via env: FCU_URL / DEV / BAUD / PORT / IP.
 #   make driver DRONE=mavros ENV=outdoor FCU_URL=serial:///dev/ttyUSB0:921600
+#   make driver DRONE=px4 ENV=outdoor FCU_URL=serial:///dev/ttyTHS1:921600
 #   make driver-px4-dds DEV=/dev/ttyUSB0 BAUD=921600     (or PORT=8888 for UDP)
 DRONE ?=
 driver:           ; @$(SETUP) driver $(DRONE) $(if $(DRONE),--env $(ENV)) $(ARGS)
