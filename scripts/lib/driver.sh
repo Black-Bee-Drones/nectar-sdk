@@ -34,19 +34,61 @@ _driver_parse() {
     esac
 }
 
+# MAVROS exits if egm96-5.pgm is missing. An empty geoids directory does not count.
+_driver_geographiclib() {
+    if [ -r /usr/share/GeographicLib/geoids/egm96-5.pgm ] \
+        || [ -r /usr/local/share/GeographicLib/geoids/egm96-5.pgm ]; then
+        return 0
+    fi
+    if [ -r "${HOME}/geographiclib/geoids/egm96-5.pgm" ]; then
+        export GEOGRAPHICLIB_DATA="${HOME}/geographiclib"
+        log_info "GEOGRAPHICLIB_DATA=${GEOGRAPHICLIB_DATA}"
+        return 0
+    fi
+    log_error "egm96-5.pgm is not readable. MAVROS will exit."
+    log_error "  sudo /opt/ros/${ROS_DISTRO}/lib/mavros/install_geographiclib_datasets.sh"
+    return 1
+}
+
 # ArduPilot/PX4 over MAVROS. Outdoor = the autopilot's MAVROS launch; indoor =
 # the SDK vision-pose bridge (MAVROS backend), which also feeds VSLAM -> EKF.
+# PX4 does not use stock px4.launch: that denylist turns off distance_sensor,
+# so the downward lidar never reaches /mavros/rangefinder/rangefinder.
 _driver_mavros() {
     local launch="$1"   # apm.launch | px4.launch
     if [ "$_DRV_ENV" = "indoor" ]; then
         log_info "Indoor: vision-pose bridge (MAVROS backend) + MAVROS"
         ros2 launch nectar vision_pose.launch.py backend:=mavros \
             ${FCU_URL:+fcu_url:="$FCU_URL"} "${_DRV_EXTRA[@]}"
-    else
-        local url="${FCU_URL:-serial:///dev/ttyUSB0:921600}"
-        log_info "MAVROS (${launch}) fcu_url:=${url}"
-        ros2 launch mavros "$launch" fcu_url:="$url" "${_DRV_EXTRA[@]}"
+        return
     fi
+    _driver_geographiclib || return 1
+    local url="${FCU_URL:-serial:///dev/ttyUSB0:921600}"
+    if [ "$launch" = "px4.launch" ]; then
+        local share link
+        share="$(ros2 pkg prefix nectar)/share/nectar/simulation/config"
+        link="$(mktemp /tmp/nectar-px4-mavros.XXXXXX.yaml)"
+        cat > "$link" << EOF
+/**:
+  ros__parameters:
+    fcu_url: "${url}"
+    gcs_url: ""
+    tgt_system: 1
+    tgt_component: 1
+    fcu_protocol: "v2.0"
+EOF
+        log_info "PX4 MAVROS fcu_url:=${url}"
+        log_info "plugins: ${share}/px4_pluginlists_sitl.yaml"
+        ros2 run mavros mavros_node --ros-args \
+            --params-file "$link" \
+            --params-file "${share}/px4_pluginlists_sitl.yaml" \
+            --params-file "${share}/px4_config_sitl.yaml" \
+            "${_DRV_EXTRA[@]}"
+        rm -f "$link"
+        return
+    fi
+    log_info "MAVROS (${launch}) fcu_url:=${url}"
+    ros2 launch mavros "$launch" fcu_url:="$url" "${_DRV_EXTRA[@]}"
 }
 
 # PX4 native uXRCE-DDS: the Micro XRCE-DDS Agent bridges the FCU to ROS 2.
@@ -60,14 +102,17 @@ _driver_px4_dds() {
         log_info "Indoor px4_dds also needs a vision feed (separate terminal):"
         log_info "  ros2 launch nectar vision_pose.launch.py backend:=dds"
     fi
+    # The agent is linked to the ROS FastDDS. Without this path it exits
+    # before any client connects and no /fmu topics appear.
+    local dds_libs="/opt/ros/${ROS_DISTRO}/lib:${HOME}/.local/lib:${LD_LIBRARY_PATH:-}"
     if [ -n "${PORT:-}" ]; then
         log_info "Micro XRCE-DDS Agent on udp4 :${PORT}"
-        LD_LIBRARY_PATH="${HOME}/.local/lib:${LD_LIBRARY_PATH:-}" \
+        LD_LIBRARY_PATH="$dds_libs" \
             MicroXRCEAgent udp4 -p "$PORT" "${_DRV_EXTRA[@]}"
     else
         local dev="${DEV:-/dev/ttyUSB0}" baud="${BAUD:-921600}"
         log_info "Micro XRCE-DDS Agent on serial ${dev} @ ${baud}"
-        LD_LIBRARY_PATH="${HOME}/.local/lib:${LD_LIBRARY_PATH:-}" \
+        LD_LIBRARY_PATH="$dds_libs" \
             MicroXRCEAgent serial --dev "$dev" -b "$baud" "${_DRV_EXTRA[@]}"
     fi
 }

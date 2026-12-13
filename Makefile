@@ -102,10 +102,10 @@ JETSON_TARGET    ?= sdk-full
 JETSON_JETPACK   ?= jp6.2
 docker-publish-jetson: ; @NAMESPACE="$(JETSON_NAMESPACE)" VERSION="$(VERSION)" TARGET="$(JETSON_TARGET)" JETPACK="$(JETSON_JETPACK)" $(SETUP) docker-publish-jetson
 
-# Isaac ROS Visual SLAM (Jetson) - self-contained producer container
-isaac-run:          ; @./docker/isaac_vslam/run_docker.sh
-# Tear down Isaac containers
-isaac-stop:         ; @docker rm -f isaac_ros_dev-aarch64-nectar-container isaac_ros_dev-aarch64-container 2>/dev/null; echo "Isaac containers removed"
+# Isaac ROS Visual SLAM. ISAAC=3.2 (default) or ISAAC=4.6. BUILD=1 builds a missing 4.6 image.
+ISAAC ?= 3.2
+isaac-run:          ; @ISAAC="$(ISAAC)" ./docker/isaac_vslam/run_docker.sh
+isaac-stop:         ; @docker rm -f isaac_ros_dev-aarch64-nectar-container isaac_ros_dev-aarch64-container isaac_ros_dev_container 2>/dev/null; echo "Isaac containers removed"
 # VSLAM RViz. PROFILE=light|full, WINDOW=rolling buffer seconds (light, 0=full history)
 VSLAM_PROFILE ?= light
 VSLAM_WINDOW  ?= 15.0
@@ -140,6 +140,7 @@ sim-stop:    ; @$(SETUP) sim-stop
 # Starts the driver/bridge your mission script connects to (examples run with
 # start_driver=False). Connection overrides via env: FCU_URL / DEV / BAUD / PORT / IP.
 #   make driver DRONE=mavros ENV=outdoor FCU_URL=serial:///dev/ttyUSB0:921600
+#   make driver DRONE=px4 ENV=outdoor FCU_URL=serial:///dev/ttyTHS1:921600
 #   make driver-px4-dds DEV=/dev/ttyUSB0 BAUD=921600     (or PORT=8888 for UDP)
 DRONE ?=
 driver:           ; @$(SETUP) driver $(DRONE) $(if $(DRONE),--env $(ENV)) $(ARGS)

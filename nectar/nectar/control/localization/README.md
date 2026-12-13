@@ -52,7 +52,7 @@ flowchart LR
 | Velocity (optional) | `MavrosVisionSpeedRelay`, `nectar.control.mavlink.VisionSpeedBridge`, `speed_topic` on the DDS bridge | see [Velocity](#velocity-optional) |
 | Frame conversions | `control/localization/frames.py` | body twist -> world -> NED |
 | Node | `control/localization/nodes/vision_pose_node.py` | select backend, wire the bridge |
-| VSLAM params | `control/localization/config/vslam_realsense.yaml` | RealSense + Visual SLAM tuning |
+| VSLAM params | `control/localization/config/vslam_realsense.yaml` (Humble), `vslam_realsense_jazzy.yaml` (4.6) | RealSense + Visual SLAM tuning |
 | MAVROS config | `control/mavros/config/indoor_mavros.yaml`, `indoor_pluginlists.yaml` | indoor MAVROS profile |
 
 ## Run
@@ -62,31 +62,14 @@ flowchart LR
 ### 1. Producer (Isaac container)
 
 ```bash
-make isaac-run          # or: ./docker/isaac_vslam/run_docker.sh
+make isaac-run                 # Humble / JetPack 6
+make isaac-run ISAAC=4.6       # Jazzy / JetPack 7.2
 # inside:
-nectar-vslam            # alias → source launch under the mounted workspace
+nectar-vslam
+nectar-vslam color:=true       # /camera/color at 640x480x30
 ```
 
-`nectar-vslam` forwards extra args (`"$@"`). All RealSense + Visual SLAM tuning
-lives in one YAML (not in `/opt/ros/.../isaac_ros_visual_slam/`):
-
-| Where | Path |
-|-------|------|
-| Host | `nectar/nectar/control/localization/config/vslam_realsense.yaml` |
-| Isaac container | `/workspaces/isaac_ros-dev/src/nectar-sdk/nectar/nectar/control/localization/config/vslam_realsense.yaml` |
-
-The Isaac container mounts the whole `ros2_ws`, so host edits appear live — restart
-`nectar-vslam` after changes. Optional alternate file:
-
-```bash
-nectar-vslam params_file:=/path/to/other.yaml
-```
-
-Defaults: infra @ `640x360x90` + IMU for cuVSLAM (emitter off), RGB enabled
-with realsense default profile (`0,0,0` → device pick, often `1280x720x30` on
-D435i) for detection (`/camera/color/...`), depth off. SLAM remaps **infra only**; subscribe
-to color for AI models. Confirm RealSense enumerates and VSLAM topics publish.
-Docker notes: [Isaac ROS Visual SLAM (Jetson)](../../../../docker/README.md#isaac-ros-visual-slam-jetson).
+Parameters are `vslam_realsense.yaml` (Humble, node `/camera/camera`) and `vslam_realsense_jazzy.yaml` (Jazzy, node `/camera`). Edits apply on the next `nectar-vslam`. Docker setup: [Isaac ROS Visual SLAM (Jetson)](../../../../docker/README.md#isaac-ros-visual-slam-jetson).
 
 ### 2. Consumer — vision feeder (keep running)
 
@@ -471,7 +454,7 @@ Two profiles (`rviz/vslam_light.rviz`, `rviz/vslam_full.rviz`):
 | Profile | Shows | Producer cost |
 |---------|-------|---------------|
 | `light` (default) | TF + odometry + SLAM path (green) + VO path (purple) | none (tracking topics are always published) |
-| `full` | light + landmarks / loop-closure clouds + pose graph | set `enable_slam_visualization` (and landmarks / observations) in the VSLAM YAML |
+| `full` | light + landmarks / loop-closure clouds + pose graph + map cloud (`/visual_slam/vis/localizer_map_cloud`) | `nectar-vslam viz:=true`, or the three `enable_*` flags in the VSLAM YAML |
 
 The `light` profile draws two always-published trajectories: the **green** SLAM
 path (`/visual_slam/tracking/slam_path`, loop-closure-corrected) and the
@@ -502,10 +485,7 @@ ros2 run nectar path_window_node.py    # if built; otherwise: python3 .../nodes/
 rviz2 -d src/nectar-sdk/nectar/nectar/control/localization/rviz/vslam_light.rviz
 ```
 
-The `full` profile needs the producer to publish the `/visual_slam/vis/*` topics,
-which are off by default to keep the Jetson light. In `vslam_realsense.yaml` set
-`enable_slam_visualization`, `enable_landmarks_view`, and `enable_observations_view`
-to `true`, then restart `nectar-vslam`.
+`full` needs `/visual_slam/vis/*`. Those flags are off in the Humble YAML and on in the Jazzy YAML. `nectar-vslam viz:=true` forces them on. The 4.6 map cloud is `/visual_slam/vis/localizer_map_cloud`.
 
 ## Hardware notes
 

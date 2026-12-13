@@ -27,7 +27,8 @@ http://packages.ros.org/ros2/ubuntu $(lsb_release -cs) main" | \
 
 cmd_geographiclib() {
     log_section "INSTALLING GEOGRAPHICLIB DATASETS"
-    if [ -d /usr/share/GeographicLib/geoids ] || [ -d /usr/local/share/GeographicLib/geoids ]; then
+    # MAVROS reads this file. An empty geoids directory is not enough.
+    if [ -r /usr/share/GeographicLib/geoids/egm96-5.pgm ] || [ -r /usr/local/share/GeographicLib/geoids/egm96-5.pgm ]; then
         log_success "GeographicLib datasets already present (skipping)"
         return 0
     fi

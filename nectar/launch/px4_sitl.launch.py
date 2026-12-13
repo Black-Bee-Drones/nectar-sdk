@@ -64,7 +64,6 @@ def _launch_setup(context: LaunchContext) -> list:
         mavros_node = Node(
             package="mavros",
             executable="mavros_node",
-            namespace="mavros",
             output="screen",
             parameters=[
                 os.path.join(config_dir, "px4_pluginlists_sitl.yaml"),

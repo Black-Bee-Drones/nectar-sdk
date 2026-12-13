@@ -400,17 +400,12 @@ helper `nectar-vslam`). O `run_dev.sh` fornece toda a config de device/GPU/X11/J
 > como o usuário não-root `admin`, a inicialização do pool de memória CUDA falha com `cudaErrorNotSupported` /
 > `setCUDAMemoryPoolSize Error: GXF_FAILURE` (funciona como root, falha como `admin`).
 
-**Inicie (ou entre no) container Isaac** — clone + build (se necessário) + entrada:
-
 ```bash
-make isaac-run        # or: ./docker/isaac_vslam/run_docker.sh
+make isaac-run                  # Humble / JetPack 6
+make isaac-run ISAAC=4.6        # Jazzy / JetPack 7.2
 ```
 
-**Dentro do container, inicie o producer** com o helper já embutido:
-
-```bash
-nectar-vslam          # alias → launch do nectar montado; encaminha "$@"
-```
+Dentro do container: `nectar-vslam`. `color:=true` e `viz:=true` valem só para essa execução. O ajuste fica no YAML da distro.
 
 Todos os parâmetros de RealSense + Visual SLAM ficam no YAML montado (edite no host ou
 dentro do container e reinicie o `nectar-vslam`):
@@ -471,36 +466,10 @@ O Isaac ROS vincula cada linha de release a uma distro ROS 2 e um JetPack, segun
 
 | Isaac ROS | ROS 2 | Ubuntu | JetPack | CUDA | Método de build |
 |---|---|---|---|---|---|
-| **3.2** (padrão do SDK) | Humble | 22.04 | 6.1 / 6.2 | 12.6 | `isaac_ros_common/run_dev.sh` (este wrapper) |
-| 4.x (mais recente, 4.4) | Jazzy | 24.04 | 7.x | 13.0 | Repo APT do Isaac ROS + CLI `isaac-ros` |
+| **3.2** (padrão) | Humble | 22.04 | 6.1 / 6.2 | 12.6 | `make isaac-run` → `run_dev.sh` |
+| **4.6** | Jazzy | 24.04 | 7.2 | 13.2 | `make isaac-run ISAAC=4.6` → CLI `isaac-ros` |
 
-O SDK fixa **`ISAAC_ROS_VERSION=release-3.2`** ([scripts/lib/config.sh](https://github.com/Black-Bee-Drones/nectar-sdk/blob/main/scripts/lib/config.sh))
-porque o Jetson alvo roda JetPack 6.2 (Humble). O Isaac ROS 4.x **não** é
-um simples bump de config: ele exige um reflash para JetPack 7 (Ubuntu 24.04 / Jazzy) e usa uma
-toolchain diferente.
-
-#### Migrando para o Isaac ROS 4.x (futuro, requer JetPack 7)
-
-O 4.x substitui o `run_dev.sh` pela [CLI `isaac-ros`](https://github.com/NVIDIA-ISAAC-ROS/isaac-ros-cli)
-sobre um repositório APT ([getting started](https://nvidia-isaac-ros.github.io/getting_started/)):
-
-```bash
-
-# 1. Add the Isaac ROS APT repo (noble = Ubuntu 24.04; use noble-jetpack on Jetson)
-
-#    deb https://isaac.download.nvidia.com/isaac-ros/release-4 noble main
-
-sudo apt-get install isaac-ros-cli
-sudo isaac-ros init docker        # modes: docker | venv | baremetal
-isaac-ros activate
-sudo apt-get install ros-jazzy-isaac-ros-visual-slam ros-jazzy-isaac-ros-examples ros-jazzy-isaac-ros-realsense
-```
-
-Quando o time migrar para o JetPack 7, o lado producer (`docker/isaac_vslam`) passaria
-a usar esse fluxo baseado em CLI com pacotes `ros-jazzy-*`; o lado consumer do SDK
-(`vision_pose_node`, launches, configs) é agnóstico de distro e não é afetado. Nota:
-as release notes apontam problemas de estabilidade do RealSense no JetPack 7 (nvbugs/5561995),
-mitigados pelo tutorial de instalação do RealSense.
+`ISAAC_ROS_VERSION` é só o checkout Humble. O 4.6 foi executado em Orin Nano Super, L4T R39.2.1. `Dockerfile.nectar` é a camada Humble. `make isaac-stop` remove os dois containers.
 
 ## Gazebo
 

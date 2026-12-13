@@ -15,6 +15,8 @@ from nectar.control import (
     MoveReference,
     NavigationMethod,
     PoseSource,
+    Px4DdsConfig,
+    Px4MavlinkConfig,
     Px4MavrosConfig,
 )
 from nectar.utils.gps_calculate import GPSCalculate
@@ -67,6 +69,13 @@ class NavigationTest:
             if args.connection:
                 kwargs["connection_string"] = args.connection
             config = Px4MavrosConfig(**kwargs)
+        elif args.drone == "px4_mavlink":
+            kwargs = {"pose_source": pose_source, "start_driver": False}
+            if args.connection:
+                kwargs["connection_string"] = args.connection
+            config = Px4MavlinkConfig(**kwargs)
+        elif args.drone == "px4_dds":
+            config = Px4DdsConfig(pose_source=pose_source, start_driver=False)
         else:
             config = MavrosConfig(pose_source=pose_source, start_driver=False)
         self.drone = DroneFactory.create(args.drone, config)
@@ -732,9 +741,10 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--drone",
-        choices=["mavros", "mavlink", "px4"],
+        choices=["mavros", "mavlink", "px4", "px4_mavlink", "px4_dds"],
         default="mavros",
-        help="Vehicle: mavros/mavlink (ArduPilot) or px4 (PX4 over MAVROS). Default: mavros",
+        help="mavros/mavlink are ArduPilot. px4 is PX4 over MAVROS, "
+        "px4_mavlink is direct MAVLink, px4_dds is uXRCE-DDS. Default: mavros",
     )
     parser.add_argument(
         "--mode",
@@ -814,6 +824,10 @@ def parse_args() -> argparse.Namespace:
     )
 
     args, _ = parser.parse_known_args()
+    if args.drone == "px4_dds" and args.connection:
+        parser.error("--connection is not used with --drone px4_dds")
+    if args.test != ["all"] and "cube" in args.test and args.altitude <= args.distance:
+        parser.error("--altitude must be greater than --distance for --test cube")
     return args
 
 

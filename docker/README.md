@@ -379,27 +379,15 @@ realsense-ros `4.51.1-isaac`) → `nectar`
 > the non-root `admin` user, the CUDA memory-pool init then fails with `cudaErrorNotSupported` /
 > `setCUDAMemoryPoolSize Error: GXF_FAILURE` (works as root, fails as `admin`).
 
-**Start (or enter) the Isaac container** — clone + build (if needed) + enter:
-
 ```bash
-make isaac-run        # or: ./docker/isaac_vslam/run_docker.sh
+make isaac-run                  # Humble / JetPack 6
+make isaac-run ISAAC=4.6        # Jazzy / JetPack 7.2
+BUILD=1 make isaac-run ISAAC=4.6  # build the 4.6 image when it is not local
 ```
 
-**Inside the container, start the producer** with the baked helper:
+`ISAAC=4.6` needs `isaac-ros-cli` and `sudo isaac-ros init docker` once. It uses image keys `realsense` and `vslam`, and mounts this repo at `/opt/nectar-sdk`. `ISAAC=3.2` does not.
 
-```bash
-nectar-vslam          # alias → mounted nectar launch; forwards "$@"
-```
-
-All RealSense + Visual SLAM parameters are in the mounted YAML (edit on the host or
-inside the container, then restart `nectar-vslam`):
-
-`/workspaces/isaac_ros-dev/src/nectar-sdk/nectar/nectar/control/localization/config/vslam_realsense.yaml`
-
-Do not edit `/opt/ros/humble/share/isaac_ros_visual_slam/...` — that is NVIDIA’s packaged
-launch, not Nectar’s. Defaults enable RGB (`/camera/color/...`) alongside infra for
-cuVSLAM; SLAM does not consume color. Alternate config:
-`nectar-vslam params_file:=/path/to/other.yaml`.
+Inside the container, `nectar-vslam` reads the YAML for that distro (`vslam_realsense.yaml` or `vslam_realsense_jazzy.yaml`). `color:=true` and `viz:=true` override it for that launch. `params_file:=` replaces it. Restart after an edit. SLAM uses infra and IMU. Pose topics are `/visual_slam/tracking/vo_pose_covariance` and `/visual_slam/tracking/odometry`.
 
 > **Warning — Run only one cuVSLAM container at a time:** The container uses `--ipc=host` and
 > `--pid=host`, so if cuVSLAM crashes the dead GXF process leaves a robust mutex in shared memory
@@ -450,33 +438,10 @@ Isaac ROS ties each release line to one ROS 2 distro and one JetPack, per the
 
 | Isaac ROS | ROS 2 | Ubuntu | JetPack | CUDA | Build method |
 |---|---|---|---|---|---|
-| **3.2** (SDK default) | Humble | 22.04 | 6.1 / 6.2 | 12.6 | `isaac_ros_common/run_dev.sh` (this wrapper) |
-| 4.x (latest, 4.4) | Jazzy | 24.04 | 7.x | 13.0 | Isaac ROS APT repo + `isaac-ros` CLI |
+| **3.2** (default) | Humble | 22.04 | 6.1 / 6.2 | 12.6 | `make isaac-run` |
+| **4.6** | Jazzy | 24.04 | 7.2 | 13.2 | `make isaac-run ISAAC=4.6` |
 
-The SDK pins **`ISAAC_ROS_VERSION=release-3.2`** ([scripts/lib/config.sh](../scripts/lib/config.sh))
-because the target Jetson runs JetPack 6.2 (Humble). Isaac ROS 4.x is **not** a
-config bump: it requires a JetPack 7 re-flash (Ubuntu 24.04 / Jazzy) and uses a
-different toolchain.
-
-#### Migrating to Isaac ROS 4.x (future, requires JetPack 7)
-
-4.x replaces `run_dev.sh` with the [`isaac-ros` CLI](https://github.com/NVIDIA-ISAAC-ROS/isaac-ros-cli)
-over an APT repository ([getting started](https://nvidia-isaac-ros.github.io/getting_started/)):
-
-```bash
-# 1. Add the Isaac ROS APT repo (noble = Ubuntu 24.04; use noble-jetpack on Jetson)
-#    deb https://isaac.download.nvidia.com/isaac-ros/release-4 noble main
-sudo apt-get install isaac-ros-cli
-sudo isaac-ros init docker        # modes: docker | venv | baremetal
-isaac-ros activate
-sudo apt-get install ros-jazzy-isaac-ros-visual-slam ros-jazzy-isaac-ros-examples ros-jazzy-isaac-ros-realsense
-```
-
-When the team moves to JetPack 7, the producer side (`docker/isaac_vslam`) would
-switch to this CLI-based flow with `ros-jazzy-*` packages; the SDK's consumer side
-(`vision_pose_node`, launches, configs) is distro-agnostic and unaffected. Note:
-the release notes flag RealSense stability issues on JetPack 7 (nvbugs/5561995),
-mitigated via the RealSense setup tutorial.
+`ISAAC_ROS_VERSION` in [scripts/lib/config.sh](../scripts/lib/config.sh) is the Humble checkout only. 4.6 was run on an Orin Nano Super, L4T R39.2.1, `ros-jazzy-isaac-ros-visual-slam` 4.6.0. `Dockerfile.nectar` is the Humble layer. `make isaac-stop` removes both containers.
 
 ## Gazebo
 

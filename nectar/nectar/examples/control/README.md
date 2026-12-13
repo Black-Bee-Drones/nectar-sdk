@@ -8,7 +8,7 @@ directory (these scripts are not installed as ROS 2 executables). They default t
 | Script | What it does | Key flags |
 |--------|--------------|-----------|
 | `basic.py` | Takeoff, velocity/hover/position patterns, land | `--drone {mavros,mavlink,px4,px4_mavlink,px4_dds,bebop,crazyflie}` · `--env {outdoor,indoor}` · `--mode {velocity,hover,position}` · `--connection` (mavlink/px4_mavlink) · `--height --side --velocity --precision --hover-time --cf-name --backend` |
-| `sensors.py` | Monitor GPS/vision/local data | `--source gps\|vision` |
+| `sensors.py` | Read FCU telemetry to a CSV. Does not arm or send setpoints | `--drone {mavros,mavlink,px4,px4_mavlink,px4_dds}` · `--env {outdoor,indoor}` · `--connection` · `--duration --hz --wait --log` |
 | `pid_simulation.py` | PID controller simulation | `--kp --ki --plot` |
 | `navigation.py` | ArduPilot/PX4 navigation test suite | `--drone {mavros,mavlink,px4}` · `--mode {indoor,outdoor}` · `--connection` · `--strategy --test --distance` (see below) |
 | `interactive_navigation.py` | Interactive REPL — type waypoints live | `--drone {mavros,mavlink,px4,px4_mavlink,px4_dds}` · `--mode {indoor,outdoor}` · `--connection --strategy --altitude --no-takeoff` |
@@ -45,12 +45,19 @@ For PX4 in simulation start the matching sim first: `make sim-start FIRMWARE=px4
 | `hover` | Takeoff, hold position for `--hover-time` seconds, land |
 | `position` | Takeoff, fly a square with `move_to` commands, land |
 
-## Sensor Monitoring
+## Sensor check
+
+Reads the link and writes one CSV row per sample. It does not arm, change mode, or send setpoints. Start the bridge or simulator first. `--env outdoor` passes when GPS arrives. `--env indoor` passes when vision pose arrives. Local pose and lidar are recorded either way.
 
 ```bash
-python3 sensors.py --source gps
-python3 sensors.py --source vision
+python3 sensors.py --drone px4 --env outdoor
+python3 sensors.py --drone px4_mavlink --env outdoor --connection udp:0.0.0.0:14540
+python3 sensors.py --drone px4_dds --env outdoor
+python3 sensors.py --drone px4 --env indoor
+python3 sensors.py --drone mavlink --env outdoor --connection udp:127.0.0.1:14551
 ```
+
+Exit 0 when the FCU was up, motors stayed disarmed, and the pose source for `--env` arrived. The CSV path is printed at the start. Local yaw in the file is degrees, ENU (0 = east). `hdg_deg` is compass degrees.
 
 ## PID Simulation
 
