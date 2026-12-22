@@ -9,7 +9,7 @@ correspondente.
 | Script | O que faz | Flags principais |
 |--------|--------------|-----------|
 | `basic.py` | Decolagem, padrões de velocity/hover/position, pouso | `--drone {mavros,mavlink,px4,px4_mavlink,px4_dds,bebop,crazyflie}` · `--env {outdoor,indoor}` · `--mode {velocity,hover,position}` · `--connection` (mavlink/px4_mavlink) · `--height --side --velocity --precision --hover-time --cf-name --backend` |
-| `sensors.py` | Monitora dados de GPS/vision/local | `--source gps\|vision` |
+| `sensors.py` | Lê a telemetria do FCU para um CSV. Não arma e não envia setpoints | `--drone {mavros,mavlink,px4,px4_mavlink,px4_dds}` · `--env {outdoor,indoor}` · `--connection` · `--duration --hz --wait --log` |
 | `pid_simulation.py` | Simulação de controlador PID | `--kp --ki --plot` |
 | `navigation.py` | Suíte de teste de navegação ArduPilot/PX4 | `--drone {mavros,mavlink,px4}` · `--mode {indoor,outdoor}` · `--connection` · `--strategy --test --distance` (veja abaixo) |
 | `interactive_navigation.py` | REPL interativo — digite waypoints em tempo real | `--drone {mavros,mavlink,px4,px4_mavlink,px4_dds}` · `--mode {indoor,outdoor}` · `--connection --strategy --altitude --no-takeoff` |
@@ -46,12 +46,19 @@ Para PX4 em simulação, inicie primeiro o simulador correspondente: `make sim-s
 | `hover` | Decolagem, mantém a posição por `--hover-time` segundos, pousa |
 | `position` | Decolagem, voa um quadrado com comandos `move_to`, pousa |
 
-## Monitoramento de Sensores
+## Checagem de sensores
+
+Lê o link e grava uma linha de CSV por amostra. Não arma, não muda o modo e não envia setpoints. Suba a bridge ou o simulador antes. `--env outdoor` passa quando o GPS chega. `--env indoor` passa quando a pose de visão chega. Pose local e lidar são gravados nos dois casos.
 
 ```bash
-python3 sensors.py --source gps
-python3 sensors.py --source vision
+python3 sensors.py --drone px4 --env outdoor
+python3 sensors.py --drone px4_mavlink --env outdoor --connection udp:0.0.0.0:14540
+python3 sensors.py --drone px4_dds --env outdoor
+python3 sensors.py --drone px4 --env indoor
+python3 sensors.py --drone mavlink --env outdoor --connection udp:127.0.0.1:14551
 ```
+
+Sai com 0 quando o FCU esteve no ar, os motores ficaram desarmados e a fonte de pose do `--env` chegou. O caminho do CSV é impresso no início. O yaw local no arquivo está em graus, ENU (0 = leste). `hdg_deg` é o rumo da bússola, em graus.
 
 ## Simulação de PID
 
@@ -79,6 +86,12 @@ ArduPilot ou PX4 — `--drone mavros|mavlink|px4` (padrão `mavros`). `--mode in
 ### Testes (`--test`, um ou mais; padrão `all`)
 
 `body`, `takeoff-ref`, `altitude`, `velocity`, `gps`, `figure8`, `rectangle`, `cube-xyz`, `cube`, `gps-rectangle`. Os testes de GPS (`gps`, `gps-rectangle`) exigem `--mode outdoor`.
+
+- `circuit` seleciona quatro pontos relativos à decolagem, com variações de altitude e yaw.
+- `rtl-navigate` e `rtl-native` testam o retorno pelo SDK e pelo firmware, respectivamente.
+  Execute cada teste separadamente no SITL. O teste pousa e verifica o desarme e o erro
+  horizontal em relação ao ponto de decolagem. O RTL nativo pode gravar parâmetros no FCU.
+- `all` executa a suíte padrão. Selecione o circuito e os testes de RTL explicitamente.
 
 ### Outros argumentos
 

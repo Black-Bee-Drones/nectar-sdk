@@ -92,7 +92,7 @@ For GPS-denied flight, `pose_source=PoseSource.VISION` makes the SDK read the FC
 
 **SITL:** `ENV=indoor` flies `x500_nectar` in the shared `indoor_room_px4` arena with `gz_vision_source` mirroring hardware cuVSLAM topics (same pattern as ArduPilot indoor). Params load from `simulation/params/px4_indoor.env`. Outdoor loads `px4_outdoor.env` so GNSS EKF defaults are restored after indoor `EKF2_*` values persist in SITL `parameters.bson`. See [Localization → SITL](../localization/README.md#sitl).
 
-**Hardware:** competition flights to date are on ArduPilot; the PX4 parameter table is grounded in the PX4 docs / VSLAM-UAV tutorial and is ready for a Pixhawk move — validate on your airframe before competition use. Full parameter set and ArduPilot equivalents: [Localization → FCU setup](../localization/README.md#fcu-setup).
+For external vision setup and the indoor simulation baseline, see [Localization → FCU setup](../localization/README.md#fcu-setup).
 
 ## Configuration
 

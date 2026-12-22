@@ -52,7 +52,7 @@ flowchart LR
 | Velocity (optional) | `MavrosVisionSpeedRelay`, `nectar.control.mavlink.VisionSpeedBridge`, `speed_topic` on the DDS bridge | see [Velocity](#velocity-optional) |
 | Frame conversions | `control/localization/frames.py` | body twist -> world -> NED |
 | Node | `control/localization/nodes/vision_pose_node.py` | select backend, wire the bridge |
-| VSLAM params | `control/localization/config/vslam_realsense.yaml` | RealSense + Visual SLAM tuning |
+| VSLAM params | `control/localization/config/vslam_realsense.yaml` (Humble), `vslam_realsense_jazzy.yaml` (4.6) | RealSense + Visual SLAM tuning |
 | MAVROS config | `control/mavros/config/indoor_mavros.yaml`, `indoor_pluginlists.yaml` | indoor MAVROS profile |
 
 ## Run
@@ -62,31 +62,14 @@ flowchart LR
 ### 1. Producer (Isaac container)
 
 ```bash
-make isaac-run          # or: ./docker/isaac_vslam/run_docker.sh
+make isaac-run                 # Humble / JetPack 6
+make isaac-run ISAAC=4.6       # Jazzy / JetPack 7.2
 # inside:
-nectar-vslam            # alias → source launch under the mounted workspace
+nectar-vslam
+nectar-vslam color:=true       # /camera/color at 640x480x30
 ```
 
-`nectar-vslam` forwards extra args (`"$@"`). All RealSense + Visual SLAM tuning
-lives in one YAML (not in `/opt/ros/.../isaac_ros_visual_slam/`):
-
-| Where | Path |
-|-------|------|
-| Host | `nectar/nectar/control/localization/config/vslam_realsense.yaml` |
-| Isaac container | `/workspaces/isaac_ros-dev/src/nectar-sdk/nectar/nectar/control/localization/config/vslam_realsense.yaml` |
-
-The Isaac container mounts the whole `ros2_ws`, so host edits appear live — restart
-`nectar-vslam` after changes. Optional alternate file:
-
-```bash
-nectar-vslam params_file:=/path/to/other.yaml
-```
-
-Defaults: infra @ `640x360x90` + IMU for cuVSLAM (emitter off), RGB enabled
-with realsense default profile (`0,0,0` → device pick, often `1280x720x30` on
-D435i) for detection (`/camera/color/...`), depth off. SLAM remaps **infra only**; subscribe
-to color for AI models. Confirm RealSense enumerates and VSLAM topics publish.
-Docker notes: [Isaac ROS Visual SLAM (Jetson)](../../../../docker/README.md#isaac-ros-visual-slam-jetson).
+Parameters are `vslam_realsense.yaml` (Humble, node `/camera/camera`) and `vslam_realsense_jazzy.yaml` (Jazzy, node `/camera`). Edits apply on the next `nectar-vslam`. Docker setup: [Isaac ROS Visual SLAM (Jetson)](../../../../docker/README.md#isaac-ros-visual-slam-jetson).
 
 ### 2. Consumer — vision feeder (keep running)
 
@@ -246,7 +229,12 @@ It is only fused once the source is selected:
   twist is differentiated from the position we already send, starting
   conservative (the `0.1` m/s default) avoids double-counting one measurement as
   two independent ones.
-- PX4: `EKF2_EV_CTRL` bit 2 enables 3D velocity fusion.
+- PX4: `EKF2_EV_CTRL` bit 2 enables 3D velocity fusion only when the velocity is
+  in the odometry sample. The MAVLink and MAVROS bridges send
+  `VISION_SPEED_ESTIMATE`, which PX4 does not accept
+  ([External position estimation](https://docs.px4.io/main/en/ros/external_position_estimation.html)).
+  Leave bit 2 off on those backends. The DDS bridge can put velocity on
+  `VehicleOdometry` when `send_speed:=true`.
 
 Check `XKFS`/`XKF3` innovations in the logs before and after enabling.
 
@@ -259,13 +247,10 @@ different minimum rate**. Both MAVLink backends send
 (#102); the EKF fuses it once configured. Origin rules differ by firmware — see
 [EKF origin](#ekf-origin).
 
-> Our indoor **hardware** flights to date are on **ArduPilot 4.6.x / 4.8-dev**.
-> The PX4 set below is grounded in the PX4 docs and matches the reference
-> pipeline (the same MAVROS relay) used by the
-> [VSLAM-UAV tutorial](https://www.andrewbernas.com/docs/tutorials/robots/vslam/setup)
-> on PX4 v1.15.4. **SITL** already exercises this path
-> (`ENV=indoor` → `indoor_room_px4` + `gz_vision_source`); validate on your
-> Pixhawk before competition use.
+> Indoor PX4 SITL (`ENV=indoor`) exercises the vision bridge with
+> `indoor_room_px4` and `gz_vision_source`. The baseline simulation settings are in
+> `simulation/params/px4_indoor.env`. The table also covers settings to review for
+> the aircraft's firmware, sensors and height reference.
 
 ### ArduPilot (EKF3)
 
@@ -293,21 +278,29 @@ camera pipeline),
 
 | Parameter | Value | Purpose |
 |-----------|-------|---------|
-| `EKF2_EV_CTRL` | bitmask — bit0 h-pos, bit1 v-pos, bit2 3D vel, bit3 yaw (`15` = all) | Enable external-vision fusion. Released PX4 (≥1.14) has shipped this at `15`, so fusion auto-starts when data arrives — **verify on your firmware** |
-| `EKF2_HGT_REF` | `3` (Vision) | Height reference — see [Height source](#height-source) |
-| `EKF2_EV_DELAY` | `0` | Extra delay on top of `timestamp_sample`. Raise it only for delay the stamp does not already include |
-| `EKF2_EV_POS_X/Y/Z` | camera offset (m) | Camera position in the body frame |
+| `EKF2_EV_CTRL` | `11` | Bits 0, 1 and 3: horizontal position, vertical position, yaw. Current PX4 default is `0`, so fusion stays off until this is set. Use `15` only when velocity is in the odometry sample — see [Velocity](#velocity-optional) |
+| `EKF2_HGT_REF` | `3` (Vision) | Height reference — see [Height source](#height-source). Reboot required |
+| `EKF2_EV_DELAY` | `0` | Extra delay on top of `timestamp_sample`. Raise it only for delay the stamp does not already include. Reboot required |
+| `EKF2_EV_POS_X/Y/Z` | measured camera offset (m) | Focal point in the PX4 body frame: X forward, Y right, Z down, origin at the centre of gravity. `0` means the sensor is at that origin |
 | `EKF2_GPS_CTRL` | `0` | Disable GNSS indoors |
-| `EKF2_MAG_TYPE` | `None` | Only if using vision yaw |
+| `EKF2_MAG_TYPE` | `5` (None) | No magnetometer. Use with vision yaw. Reboot required |
+| `EKF2_BARO_CTRL` | `0` | Barometer height aiding off. See [Height source](#height-source) |
+| `EKF2_RNG_CTRL` | `0` | Range fusion off, so the downward rangefinder does not pull height |
+| `EKF2_RNG_POS_X/Y/Z` | measured rangefinder offset (m) | Same body frame as the camera offset. Used when range fusion is on |
+| `MPC_ALT_MODE` | `0` | Hold local height. `1` follows terrain. `2` holds terrain only while stopped. Current PX4 default is `2` |
 
-Rate 30–50 Hz — **PX4 rejects external vision when the rate is too low** (much
-stricter than ArduPilot); cuVSLAM at ~90 Hz clears this. Tuning:
+Reboot after the write. `EKF2_HGT_REF`, `EKF2_EV_DELAY`, and `EKF2_MAG_TYPE` are
+marked reboot-required in the
+[parameter reference](https://docs.px4.io/main/en/advanced_config/parameter_reference.html).
+
+The vision stream should stay between 30 Hz and 50 Hz. PX4 does not fuse
+external vision when the rate is too low
+([External position estimation](https://docs.px4.io/main/en/ros/external_position_estimation.html)).
+Measure `/visual_slam/tracking/vo_pose_covariance` on the aircraft. Tuning:
 `EKF2_EV_NOISE_MD`, `EKF2_EVP_NOISE`, `EKF2_EVA_NOISE`, `EKF2_EV_QMIN`. Refs:
-[External position estimation](https://docs.px4.io/main/en/ros/external_position_estimation.html),
 [VIO](https://docs.px4.io/main/en/computer_vision/visual_inertial_odometry.html),
 [EKF2 tuning](https://docs.px4.io/main/en/advanced_config/tuning_the_ecl_ekf.html),
-[`params_external_vision.yaml`](https://github.com/PX4/PX4-Autopilot/blob/main/src/modules/ekf2/params_external_vision.yaml),
-[`EKF2_EV_CTRL` default (#24298)](https://github.com/PX4/PX4-Autopilot/issues/24298).
+[`params_external_vision.yaml`](https://github.com/PX4/PX4-Autopilot/blob/main/src/modules/ekf2/params_external_vision.yaml).
 
 The `mavros`/`mavlink` backends deliver this estimate as `VISION_POSITION_ESTIMATE`;
 the native `dds` backend publishes `px4_msgs/VehicleOdometry` on
@@ -380,10 +373,12 @@ We do not use the **barometer** indoors — it drifts near the ground and in pro
 wash. We pick POSZ between two sources and keep the rest of the set (POSXY /
 VELXY / YAW) on vision:
 
-- **Vision** (`EK3_SRC1_POSZ=6` / `EKF2_HGT_REF=Vision`): altitude is relative to
-  the VSLAM origin, **no terrain following** — the drone holds a constant height
-  when crossing platforms or obstacles in the arena. This is our default and has
-  been useful for missions with raised platforms.
+- **Vision** (`EK3_SRC1_POSZ=6` / `EKF2_HGT_REF=3`): altitude is relative to
+  the VSLAM origin. On PX4, `EKF2_HGT_REF=3` alone does not turn the other
+  height sources off. The indoor set also uses `EKF2_BARO_CTRL=0`,
+  `EKF2_RNG_CTRL=0`, and `MPC_ALT_MODE=0`, so the vehicle holds local height
+  and does not climb to follow a platform or obstacle. This is our default and
+  has been useful for missions with raised platforms.
 - **Downward rangefinder** (`EK3_SRC1_POSZ=2` / `EKF2_HGT_REF=Range` +
   `EKF2_RNG_CTRL`): altitude **follows the terrain**. ArduPilot warns this is
   "only appropriate ... where the floor is flat with no ground clutter"
@@ -471,7 +466,7 @@ Two profiles (`rviz/vslam_light.rviz`, `rviz/vslam_full.rviz`):
 | Profile | Shows | Producer cost |
 |---------|-------|---------------|
 | `light` (default) | TF + odometry + SLAM path (green) + VO path (purple) | none (tracking topics are always published) |
-| `full` | light + landmarks / loop-closure clouds + pose graph | set `enable_slam_visualization` (and landmarks / observations) in the VSLAM YAML |
+| `full` | light + landmarks / loop-closure clouds + pose graph + map cloud (`/visual_slam/vis/localizer_map_cloud`) | `nectar-vslam viz:=true`, or the three `enable_*` flags in the VSLAM YAML |
 
 The `light` profile draws two always-published trajectories: the **green** SLAM
 path (`/visual_slam/tracking/slam_path`, loop-closure-corrected) and the
@@ -502,16 +497,14 @@ ros2 run nectar path_window_node.py    # if built; otherwise: python3 .../nodes/
 rviz2 -d src/nectar-sdk/nectar/nectar/control/localization/rviz/vslam_light.rviz
 ```
 
-The `full` profile needs the producer to publish the `/visual_slam/vis/*` topics,
-which are off by default to keep the Jetson light. In `vslam_realsense.yaml` set
-`enable_slam_visualization`, `enable_landmarks_view`, and `enable_observations_view`
-to `true`, then restart `nectar-vslam`.
+`full` needs `/visual_slam/vis/*`. Those flags are off in the Humble YAML and on in the Jazzy YAML. `nectar-vslam viz:=true` forces them on. The 4.6 map cloud is `/visual_slam/vis/localizer_map_cloud`.
 
 ## Hardware notes
 
-**Current:** Intel RealSense **D435i** + **Isaac ROS Visual SLAM (cuVSLAM)** on a
-Jetson Orin Nano; pose ~90 Hz. Producer / consumer: [Run](#run). Day-of-flight:
-[Indoor procedure](#indoor-procedure).
+One supported setup uses an Intel RealSense **D435i** with **Isaac ROS Visual
+SLAM (cuVSLAM)** on a Jetson Orin Nano. The [run instructions](#run) cover the
+producer and consumer. Use the [indoor procedure](#indoor-procedure) to check
+the pose stream on your setup.
 
 **Legacy / fallback:** RealSense **T265** +
 [`vision_to_mavros`](https://github.com/Black-Bee-Drones/vision_to_mavros)
