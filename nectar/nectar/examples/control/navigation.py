@@ -18,6 +18,7 @@ from nectar.control import (
     Px4DdsConfig,
     Px4MavlinkConfig,
     Px4MavrosConfig,
+    RTLMethod,
 )
 from nectar.utils.gps_calculate import GPSCalculate
 
@@ -35,6 +36,9 @@ AVAILABLE_TESTS = [
     "cube",
     "gps-rectangle",
 ]
+
+RTL_TESTS = ("rtl-navigate", "rtl-native")
+OPT_IN_TESTS = ("circuit", *RTL_TESTS)
 
 STRATEGY_MAP = {
     "pid": NavigationMethod.PID,
@@ -158,7 +162,7 @@ class NavigationTest:
     def teardown(self) -> None:
         if self.args.no_takeoff:
             log.info("No-takeoff mode: nothing to teardown")
-        else:
+        elif self.drone.is_armed is not False:
             log.info("Landing...")
             self.drone.land()
         if self._csv_file is not None:
@@ -460,6 +464,113 @@ class NavigationTest:
 
         return self._run_waypoints("Cube 4-axis", waypoints, MoveReference.BODY)
 
+    def test_circuit(self) -> bool:
+        """Visit four corners in the takeoff frame, with yaw on every leg.
+
+        Two legs are diagonals and two change altitude by 1 m. The last
+        stop is the takeoff mark. ``--distance`` is the side length.
+        ``z`` is height above the ground pose stored at takeoff.
+        """
+        d = self.dist
+        z = self.args.altitude
+        z_hi = z + 1.0
+        self._log_test_header(
+            "Circuit (TAKEOFF)",
+            f"{d}m course, heights {z}m and {z_hi}m",
+        )
+        waypoints = [
+            (d, d, z_hi, 90.0, "C forward+left, climb, yaw +90"),
+            (d, 0.0, z_hi, -90.0, "A right, yaw -90"),
+            (0.0, d, z, 180.0, "D back+left, descend, yaw +180"),
+            (0.0, 0.0, z, 0.0, "H home, yaw 0"),
+        ]
+        return self._run_waypoints("Circuit", waypoints, MoveReference.TAKEOFF)
+
+    def test_rtl_navigate(self) -> bool:
+        """Return with the SDK navigation controller and land."""
+        return self._rtl_trial(RTLMethod.NAVIGATE)
+
+    def test_rtl_native(self) -> bool:
+        """Return and land with the flight controller's RTL mode."""
+        return self._rtl_trial(RTLMethod.NATIVE)
+
+    def _rtl_trial(self, method: RTLMethod) -> bool:
+        name = f"RTL {method.name.lower()}"
+        self._log_test_header(name, f"{self.dist}m outbound")
+        origin = self.drone._takeoff_local
+        if origin is None:
+            log.warning("Takeoff local position unavailable")
+            return False
+
+        start = time.monotonic()
+        reached = self.drone.move_to(
+            x=self.dist,
+            y=0.0,
+            z=self.args.altitude,
+            yaw=0.0,
+            reference=MoveReference.TAKEOFF,
+            precision=self.prec,
+            timeout=self.tout,
+            method=self.method,
+        )
+        self._record_leg(
+            name,
+            1,
+            "Outbound",
+            MoveReference.TAKEOFF,
+            self.dist,
+            0.0,
+            self.args.altitude,
+            0.0,
+            reached,
+            time.monotonic() - start,
+        )
+        if not reached:
+            log.warning("Outbound waypoint timed out")
+            return False
+
+        start = time.monotonic()
+        altitude = self.args.altitude if method == RTLMethod.NATIVE else None
+        returned = self.drone.rtl(altitude=altitude, precision=self.prec, method=method, land=True)
+        disarmed = returned and self._wait_disarmed()
+        pose = self.drone.local_pose
+        if pose is None:
+            home_error = None
+        else:
+            home_error = math.hypot(
+                pose.position.x - origin.position.x,
+                pose.position.y - origin.position.y,
+            )
+        passed = disarmed and home_error is not None and home_error <= self.prec
+        self._record_leg(
+            name,
+            2,
+            "Return and land",
+            MoveReference.TAKEOFF,
+            0.0,
+            0.0,
+            None,
+            None,
+            passed,
+            time.monotonic() - start,
+        )
+        log.info(
+            "RTL result: returned=%s disarmed=%s home horizontal error=%s m",
+            returned,
+            disarmed,
+            _fmt(home_error),
+        )
+        return passed
+
+    def _wait_disarmed(self, timeout: float = 120.0) -> bool:
+        deadline = time.monotonic() + timeout
+        while self.drone.is_armed is not False:
+            if time.monotonic() >= deadline:
+                log.warning("Disarm timed out after %.0f s", timeout)
+                return False
+            self.drone.delay(0.2)
+        return True
+
     def test_gps_rectangle(self) -> bool:
         """
         GPS rectangle using move_to_gps (outdoor only, 4 corners).
@@ -634,15 +745,18 @@ class NavigationTest:
             "cube-xyz": self.test_cube_xyz,
             "cube": self.test_cube,
             "gps-rectangle": self.test_gps_rectangle,
+            "circuit": self.test_circuit,
+            "rtl-navigate": self.test_rtl_navigate,
+            "rtl-native": self.test_rtl_native,
         }
 
         tests_to_run = self.args.test
         if "all" in tests_to_run:
-            tests_to_run = list(test_map.keys())
+            tests_to_run = AVAILABLE_TESTS
 
         log.info(
             f"\n{'═' * 50}\n"
-            f"  ArduPilot Navigation Test ({self.args.drone})\n"
+            f"  ArduPilot / PX4 Navigation Test ({self.args.drone})\n"
             f"  Mode: {self.args.mode} | Tests: {', '.join(tests_to_run)}\n"
             f"{'═' * 50}"
         )
@@ -718,7 +832,7 @@ class NavigationTest:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="ArduPilot Navigation Test (MAVROS/MAVLink)",
+        description="ArduPilot / PX4 Navigation Test (MAVROS/MAVLink)",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "examples:\n"
@@ -733,6 +847,8 @@ def parse_args() -> argparse.Namespace:
             "  python3 navigation.py --test rectangle --strategy pid-ekf --distance 4.0\n"
             "  python3 navigation.py --test cube-xyz --strategy pid-ekf --distance 1.5\n"
             "  python3 navigation.py --test cube --strategy pid-ekf --distance 1.5 --timeout 60\n"
+            "  python3 navigation.py --test circuit\n"
+            "  python3 navigation.py --test rtl-navigate\n"
             "  python3 navigation.py --test cube-xyz cube --csv runs/cube.csv\n"
             "  python3 navigation.py --test gps-rectangle --strategy position-global --distance 5.0\n"
             "  python3 navigation.py --test body --loop 5 --csv runs/battery_loop.csv\n"
@@ -776,9 +892,12 @@ def parse_args() -> argparse.Namespace:
         "--test",
         nargs="+",
         default=["all"],
-        choices=["all"] + AVAILABLE_TESTS,
+        choices=["all", *AVAILABLE_TESTS, *OPT_IN_TESTS],
         metavar="TEST",
-        help=(f"Tests to run. Choices: all, {', '.join(AVAILABLE_TESTS)}. Default: all"),
+        help=(
+            f"Tests to run. Choices: all, {', '.join((*AVAILABLE_TESTS, *OPT_IN_TESTS))}. "
+            "The circuit and RTL tests require explicit selection. Default: all."
+        ),
     )
     parser.add_argument(
         "--distance",
@@ -826,6 +945,11 @@ def parse_args() -> argparse.Namespace:
     args, _ = parser.parse_known_args()
     if args.drone == "px4_dds" and args.connection:
         parser.error("--connection is not used with --drone px4_dds")
+    if any(name in RTL_TESTS for name in args.test):
+        if len(args.test) != 1 or args.loop is not None or args.no_takeoff:
+            parser.error("Select one RTL test by itself, with takeoff enabled and without --loop")
+    if "all" in args.test and len(args.test) != 1:
+        parser.error("--test all must be selected by itself")
     if args.test != ["all"] and "cube" in args.test and args.altitude <= args.distance:
         parser.error("--altitude must be greater than --distance for --test cube")
     return args
@@ -833,8 +957,8 @@ def parse_args() -> argparse.Namespace:
 
 def main(args=None):
     logging.basicConfig(level=logging.INFO, format="[%(name)s] %(message)s")
-    nectar.init()
     parsed = parse_args()
+    nectar.init()
     tester = NavigationTest(parsed)
 
     try:
