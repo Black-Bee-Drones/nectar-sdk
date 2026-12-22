@@ -197,9 +197,9 @@ flowchart LR
   bridge -->|"VISION_POSITION_ESTIMATE or DDS odom"| ekf
 ```
 
-1. Producer publishes pose (Nectar current path:
-   `/visual_slam/tracking/vo_pose_covariance` at ~90 Hz from Isaac ROS Visual
-   SLAM).
+1. Producer publishes pose on `/visual_slam/tracking/vo_pose_covariance`.
+   Measure the rate on the aircraft. PX4 expects the vision stream between
+   30 Hz and 50 Hz.
 2. Bridge converts frames if needed and forwards to the FCU
    ([Backends](README.md#backends)).
 3. EKF fuses when sources are configured (and origin, when required —

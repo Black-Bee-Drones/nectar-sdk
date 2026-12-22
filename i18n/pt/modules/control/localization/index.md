@@ -209,7 +209,12 @@ Ela só é fundida depois que a fonte é selecionada:
   então é o único ajuste para o quanto o EKF confia nessa entrada. Como o twist é derivado
   da posição que já enviamos, começar de forma conservadora (o padrão de `0.1` m/s) evita
   contar em dobro uma única medição como se fossem duas independentes.
-- PX4: o bit 2 de `EKF2_EV_CTRL` habilita a fusão de velocidade 3D.
+- PX4: o bit 2 de `EKF2_EV_CTRL` habilita a fusão de velocidade 3D somente quando a
+  velocidade está na amostra de odometria. As bridges MAVLink e MAVROS enviam
+  `VISION_SPEED_ESTIMATE`, que o PX4 não aceita
+  ([External position estimation](https://docs.px4.io/main/en/ros/external_position_estimation.html)).
+  Deixe o bit 2 desligado nesses backends. A bridge DDS pode colocar a velocidade em
+  `VehicleOdometry` quando `send_speed:=true`.
 
 Verifique as inovações de `XKFS`/`XKF3` nos logs antes e depois de habilitar.
 
@@ -222,12 +227,10 @@ diferente**. Os dois backends MAVLink enviam o
 (#102); o EKF o funde uma vez configurado. As regras de origem variam por firmware — veja
 [Origem do EKF](#origem-do-ekf).
 
-> Nossos voos indoor em **hardware** até hoje são em **ArduPilot 4.6.x / 4.8-dev**. O
-> conjunto de PX4 abaixo é baseado na documentação do PX4 e corresponde ao pipeline de
-> referência (o mesmo relay MAVROS) usado pelo
-> [tutorial VSLAM-UAV](https://www.andrewbernas.com/docs/tutorials/robots/vslam/setup) no
-> PX4 v1.15.4. O **SITL** já exercita esse caminho (`ENV=indoor` → `indoor_room_px4` +
-> `gz_vision_source`); valide no seu Pixhawk antes de usar em competição.
+> O SITL indoor do PX4 (`ENV=indoor`) usa a bridge de visão com
+> `indoor_room_px4` e `gz_vision_source`. A configuração básica de simulação está em
+> `simulation/params/px4_indoor.env`. A tabela também inclui parâmetros a revisar
+> conforme o firmware, os sensores e a referência de altura da aeronave.
 
 ### ArduPilot (EKF3)
 
@@ -253,21 +256,29 @@ Taxa ≥ 4 Hz. Ajuste (tuning): `VISO_POS_M_NSE`, `VISO_YAW_M_NSE`, `VISO_DELAY_
 
 | Parâmetro | Valor | Finalidade |
 |-----------|-------|---------|
-| `EKF2_EV_CTRL` | bitmask — bit0 h-pos, bit1 v-pos, bit2 vel 3D, bit3 yaw (`15` = todos) | Habilita a fusão de external-vision. O PX4 lançado (≥1.14) já vem com `15`, então a fusão inicia automaticamente quando os dados chegam — **verifique no seu firmware** |
-| `EKF2_HGT_REF` | `3` (Vision) | Referência de altura — veja [Fonte de altura](#fonte-de-altura) |
-| `EKF2_EV_DELAY` | ~`50` ms | Delay do EV em relação à IMU; ajuste a partir dos logs |
-| `EKF2_EV_POS_X/Y/Z` | offset da câmera (m) | Posição da câmera no frame do corpo |
+| `EKF2_EV_CTRL` | `11` | Bits 0, 1 e 3: posição horizontal, posição vertical, yaw. O padrão atual do PX4 é `0`, então a fusão fica desligada até este valor ser definido. Use `15` somente quando a velocidade estiver na amostra de odometria — veja [Velocidade](#velocidade-opcional) |
+| `EKF2_HGT_REF` | `3` (Vision) | Referência de altura — veja [Fonte de altura](#fonte-de-altura). Reinício obrigatório |
+| `EKF2_EV_DELAY` | `0` | Atraso extra além de `timestamp_sample`. Aumente só para o atraso que o carimbo ainda não inclui. Reinício obrigatório |
+| `EKF2_EV_POS_X/Y/Z` | offset medido da câmera (m) | Ponto focal no frame do corpo do PX4: X para frente, Y para a direita, Z para baixo, origem no centro de gravidade. `0` significa que o sensor está nessa origem |
 | `EKF2_GPS_CTRL` | `0` | Desabilita o GNSS indoor |
-| `EKF2_MAG_TYPE` | `None` | Só se estiver usando yaw da visão |
+| `EKF2_MAG_TYPE` | `5` (None) | Sem magnetômetro. Use com yaw da visão. Reinício obrigatório |
+| `EKF2_BARO_CTRL` | `0` | Auxílio de altura do barômetro desligado. Veja [Fonte de altura](#fonte-de-altura) |
+| `EKF2_RNG_CTRL` | `0` | Fusão do rangefinder desligada, para o sensor de baixo não puxar a altura |
+| `EKF2_RNG_POS_X/Y/Z` | offset medido do rangefinder (m) | Mesmo frame do corpo do offset da câmera. Usado quando a fusão de range está ligada |
+| `MPC_ALT_MODE` | `0` | Mantém a altura local. `1` segue o terreno. `2` mantém o terreno só parado. O padrão atual do PX4 é `2` |
 
-Taxa de 30–50 Hz — **o PX4 rejeita external vision quando a taxa é baixa demais** (muito
-mais estrito que o ArduPilot); o cuVSLAM a ~90 Hz atende esse requisito. Ajuste:
+Reinicie depois da escrita. `EKF2_HGT_REF`, `EKF2_EV_DELAY` e `EKF2_MAG_TYPE` estão
+marcados como reinício obrigatório na
+[referência de parâmetros](https://docs.px4.io/main/en/advanced_config/parameter_reference.html).
+
+O stream de visão deve ficar entre 30 Hz e 50 Hz. O PX4 não funde external vision quando
+a taxa é baixa demais
+([External position estimation](https://docs.px4.io/main/en/ros/external_position_estimation.html)).
+Meça `/visual_slam/tracking/vo_pose_covariance` na aeronave. Ajuste:
 `EKF2_EV_NOISE_MD`, `EKF2_EVP_NOISE`, `EKF2_EVA_NOISE`, `EKF2_EV_QMIN`. Referências:
-[External position estimation](https://docs.px4.io/main/en/ros/external_position_estimation.html),
 [VIO](https://docs.px4.io/main/en/computer_vision/visual_inertial_odometry.html),
 [EKF2 tuning](https://docs.px4.io/main/en/advanced_config/tuning_the_ecl_ekf.html),
-[`params_external_vision.yaml`](https://github.com/PX4/PX4-Autopilot/blob/main/src/modules/ekf2/params_external_vision.yaml),
-[padrão de `EKF2_EV_CTRL` (#24298)](https://github.com/PX4/PX4-Autopilot/issues/24298).
+[`params_external_vision.yaml`](https://github.com/PX4/PX4-Autopilot/blob/main/src/modules/ekf2/params_external_vision.yaml).
 
 Os backends `mavros`/`mavlink` entregam essa estimativa como `VISION_POSITION_ESTIMATE`; o
 backend nativo `dds` publica `px4_msgs/VehicleOdometry` em
@@ -343,9 +354,11 @@ Não usamos o **barômetro** indoor — ele deriva perto do solo e no fluxo de a
 Escolhemos o POSZ entre duas fontes e mantemos o resto do conjunto (POSXY / VELXY / YAW) na
 visão:
 
-- **Vision** (`EK3_SRC1_POSZ=6` / `EKF2_HGT_REF=Vision`): a altitude é relativa à origem
-  do VSLAM, **sem terrain following** — o drone mantém uma altura constante ao cruzar
-  plataformas ou obstáculos na arena. Este é o nosso padrão e tem sido útil em missões com
+- **Vision** (`EK3_SRC1_POSZ=6` / `EKF2_HGT_REF=3`): a altitude é relativa à origem
+  do VSLAM. No PX4, `EKF2_HGT_REF=3` sozinho não desliga as outras fontes de altura.
+  O conjunto indoor também usa `EKF2_BARO_CTRL=0`, `EKF2_RNG_CTRL=0` e
+  `MPC_ALT_MODE=0`, para o veículo manter a altura local e não subir para acompanhar
+  uma plataforma ou um obstáculo. Este é o nosso padrão e tem sido útil em missões com
   plataformas elevadas.
 - **Rangefinder voltado para baixo** (`EK3_SRC1_POSZ=2` / `EKF2_HGT_REF=Range` +
   `EKF2_RNG_CTRL`): a altitude **acompanha o terreno**. O ArduPilot avisa que isso é "só
@@ -475,9 +488,10 @@ desligados por padrão para manter o Jetson leve. Em `vslam_realsense.yaml`, def
 
 ## Notas de hardware
 
-**Atual:** Intel RealSense **D435i** + **Isaac ROS Visual SLAM (cuVSLAM)** em um Jetson
-Orin Nano; pose a ~90 Hz. Producer / consumer: [Executar](#executar). Dia do voo:
-[Procedimento indoor](#procedimento-indoor).
+Uma configuração compatível usa Intel RealSense **D435i** e **Isaac ROS Visual
+SLAM (cuVSLAM)** em um Jetson Orin Nano. A seção [Executar](#executar) descreve o
+producer e o consumer. Use o [procedimento indoor](#procedimento-indoor) para
+verificar o stream de pose na sua instalação.
 
 **Legado / fallback:** RealSense **T265** +
 [`vision_to_mavros`](https://github.com/Black-Bee-Drones/vision_to_mavros) (`VISO_TYPE=2`).

@@ -92,7 +92,7 @@ Para voo sem GPS, `pose_source=PoseSource.VISION` faz o SDK ler a pose local fun
 
 **SITL:** `ENV=indoor` voa o `x500_nectar` na mesma arena `indoor_room_px4` compartilhada, com `gz_vision_source` espelhando os tópicos cuVSLAM de hardware (mesmo padrão do indoor do ArduPilot). Os parâmetros são carregados de `simulation/params/px4_indoor.env`. Veja [Localization → SITL](localization/#sitl).
 
-**Hardware:** os voos de competição até hoje são em ArduPilot; a tabela de parâmetros do PX4 é baseada na documentação do PX4 / no tutorial VSLAM-UAV, e está pronta para uma migração para Pixhawk — valide na sua aeronave antes do uso em competição. Conjunto completo de parâmetros e equivalentes no ArduPilot: [Localization → FCU setup](localization/#fcu-setup).
+Para configurar visão externa e consultar a base de simulação indoor, veja [Localization → FCU setup](localization/#fcu-setup).
 
 ## Configuração
 

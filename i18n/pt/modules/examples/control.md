@@ -87,6 +87,12 @@ ArduPilot ou PX4 — `--drone mavros|mavlink|px4` (padrão `mavros`). `--mode in
 
 `body`, `takeoff-ref`, `altitude`, `velocity`, `gps`, `figure8`, `rectangle`, `cube-xyz`, `cube`, `gps-rectangle`. Os testes de GPS (`gps`, `gps-rectangle`) exigem `--mode outdoor`.
 
+- `circuit` seleciona quatro pontos relativos à decolagem, com variações de altitude e yaw.
+- `rtl-navigate` e `rtl-native` testam o retorno pelo SDK e pelo firmware, respectivamente.
+  Execute cada teste separadamente no SITL. O teste pousa e verifica o desarme e o erro
+  horizontal em relação ao ponto de decolagem. O RTL nativo pode gravar parâmetros no FCU.
+- `all` executa a suíte padrão. Selecione o circuito e os testes de RTL explicitamente.
+
 ### Outros argumentos
 
 | Arg | Padrão | Finalidade |
